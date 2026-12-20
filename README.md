@@ -1,6 +1,7 @@
+![Static Badge](https://img.shields.io/badge/Çeviri-AI-red?style=for-the-badge)
 # Medya Günlüğü
 
-Oynadığın **oyunları**, izlediğin **filmleri, dizileri, animeleri** ve okuduğun **mangaları, kitapları** tek bir yerel masaüstü uygulamasında takip etmeni sağlayan; **HowLongToBeat** tarzı kişisel medya günlüğü, **Yıl Sonu Tier List** ve **The Game Awards** tarzı **Yılın Ödülleri** uygulaması.
+Oynadığın oyunları, izlediğin filmleri, dizileri, animeleri ve okuduğun mangaları, kitapları tek bir yerel masaüstü uygulamasında takip etmeni sağlayan; HowLongToBeat tarzı kişisel medya günlüğü, Yıl Sonu Tier List ve The Game Awards tarzı Yılın Ödülleri uygulaması.
 
 Tamamen bilgisayarında yerel olarak çalışır, **ekstra paket kurulumu gerektirmez** (sadece Python 3.10+ yeterlidir) ve tüm verilerini yerel bir SQLite veritabanında güvenle saklar.
 
@@ -8,9 +9,9 @@ Tamamen bilgisayarında yerel olarak çalışır, **ekstra paket kurulumu gerekt
 
 ## Özellikler
 
-- **6 Ayrı Kategori:**  Oyunlar,  Filmler,  Diziler,  Animeler,  Mangalar,  Kitaplar
-- **Detaylı Takip (HLTB Tarzı):** Durumlar (*Devam Ediyor, Bitirdim, Planlıyorum, Beklemede, Bıraktım*), başlangıç/bitiş tarihleri, otomatik gün hesabı, saat/bölüm/sayfa ilerleme çubuğu, 0–10 puanlama, favoriler ve kişisel notlar.
-- **Kapak Görselleri (Online + Offline):**
+- 6 Ayrı Kategori:  Oyunlar,  Filmler,  Diziler,  Animeler,  Mangalar,  Kitaplar
+- Detaylı Takip (HLTB Tarzı): Durumlar (*Devam Ediyor, Bitirdim, Planlıyorum, Beklemede, Bıraktım*), başlangıç/bitiş tarihleri, otomatik gün hesabı, saat/bölüm/sayfa ilerleme çubuğu, 0–10 puanlama, favoriler ve kişisel notlar.
+- Kapak Görselleri (Online + Offline):
   - Steam, iTunes, TVMaze, Jikan (Anime/Manga) ve Open Library üzerinden tek tıkla otomatik kapak ve bilgi arama.
   - Seçilen kapaklar otomatik olarak yerel `data/covers/` klasörüne önbelleklenir.
   - PC'den resim seçme, `Ctrl+V` ile görsel yapıştırma veya URL girme desteği; kapak yoksa kategoriye özel otomatik afiş oluşturulur.
