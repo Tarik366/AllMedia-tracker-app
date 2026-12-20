@@ -1,4 +1,4 @@
-![Static Badge](https://img.shields.io/badge/Çeviri-AI-red?style=for-the-badge)
+![Static Badge](https://img.shields.io/badge/Kod-AI/Vibecoding-red?style=for-the-badge)
 # Medya Günlüğü
 
 Oynadığın oyunları, izlediğin filmleri, dizileri, animeleri ve okuduğun mangaları, kitapları tek bir yerel masaüstü uygulamasında takip etmeni sağlayan; HowLongToBeat tarzı kişisel medya günlüğü, Yıl Sonu Tier List ve The Game Awards tarzı Yılın Ödülleri uygulaması.
