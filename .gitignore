@@ -1,0 +1,22 @@
+# Kişisel veritabanı, kapak önbelleği ve pencere profili (GitHub'a yüklenmez)
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python önbellek dosyaları
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# İşletim sistemi & editör dosyaları
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

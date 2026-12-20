@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Medya Günlüğü — Oyun, Film, Dizi, Anime, Manga &amp; Kitap Takibi</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%23a855f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b1120'/%3E%3Crect x='4' y='4' width='56' height='56' rx='13' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Cpath d='M20 44V20l12 10 12-10v24' fill='none' stroke='url(%23g)' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="url(#brandGrad)" fill-opacity="0.18" stroke="url(#brandGrad)" stroke-width="1.8"/>
+            <path d="M10.5 25.5V10.5L18 17L25.5 10.5V25.5" stroke="url(#brandGrad)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <defs>
+              <linearGradient id="brandGrad" x1="0" y1="0" x2="36" y2="36">
+                <stop stop-color="#38bdf8"/>
+                <stop offset="1" stop-color="#a855f7"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">Medya Günlüğü</span>
+          <span class="brand-sub">Kişisel HLTB &amp; Tier List</span>
+        </div>
+      </div>
+
+      <button class="btn-primary btn-add-main" id="btnNewEntry">
+        <span class="plus-icon">+</span>
+        <span>Yeni Kayıt Ekle</span>
+      </button>
+
+      <nav class="nav-section">
+        <div class="nav-label">GENEL</div>
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">🏠</span>
+          <span class="nav-text">Genel Bakış</span>
+        </button>
+        <button class="nav-item" data-view="library" data-cat="all">
+          <span class="nav-icon">🗂️</span>
+          <span class="nav-text">Tüm Kütüphane</span>
+          <span class="nav-badge" id="badge-all">0</span>
+        </button>
+        <button class="nav-item" data-view="tierlist">
+          <span class="nav-icon">🏆</span>
+          <span class="nav-text">Yıl Sonu Tier List</span>
+        </button>
+        <button class="nav-item nav-awards" data-view="awards">
+          <span class="nav-icon">🎖️</span>
+          <span class="nav-text">Yılın Ödülleri</span>
+        </button>
+        <button class="nav-item" data-view="stats">
+          <span class="nav-icon">📊</span>
+          <span class="nav-text">Yıl Özeti &amp; İstatistik</span>
+        </button>
+      </nav>
+
+      <nav class="nav-section">
+        <div class="nav-label">KATEGORİLER</div>
+        <button class="nav-item cat-nav" data-view="library" data-cat="game">
+          <span class="cat-dot" style="--dot:#38bdf8"></span>
+          <span class="nav-icon">🎮</span>
+          <span class="nav-text">Oyunlar</span>
+          <span class="nav-badge" id="badge-game">0</span>
+        </button>
+        <button class="nav-item cat-nav" data-view="library" data-cat="movie">
+          <span class="cat-dot" style="--dot:#f43f5e"></span>
+          <span class="nav-icon">🎬</span>
+          <span class="nav-text">Filmler</span>
+          <span class="nav-badge" id="badge-movie">0</span>
+        </button>
+        <button class="nav-item cat-nav" data-view="library" data-cat="series">
+          <span class="cat-dot" style="--dot:#a855f7"></span>
+          <span class="nav-icon">📺</span>
+          <span class="nav-text">Diziler</span>
+          <span class="nav-badge" id="badge-series">0</span>
+        </button>
+        <button class="nav-item cat-nav" data-view="library" data-cat="anime">
+          <span class="cat-dot" style="--dot:#ec4899"></span>
+          <span class="nav-icon">🌸</span>
+          <span class="nav-text">Animeler</span>
+          <span class="nav-badge" id="badge-anime">0</span>
+        </button>
+        <button class="nav-item cat-nav" data-view="library" data-cat="manga">
+          <span class="cat-dot" style="--dot:#f59e0b"></span>
+          <span class="nav-icon">🗯️</span>
+          <span class="nav-text">Mangalar</span>
+          <span class="nav-badge" id="badge-manga">0</span>
+        </button>
+        <button class="nav-item cat-nav" data-view="library" data-cat="book">
+          <span class="cat-dot" style="--dot:#10b981"></span>
+          <span class="nav-icon">📚</span>
+          <span class="nav-text">Kitaplar</span>
+          <span class="nav-badge" id="badge-book">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙️</span>
+          <span class="nav-text">Yedekleme &amp; Ayarlar</span>
+        </button>
+        <div class="db-pill" title="Veriler yerel SQLite veritabanında otomatik saklanır">
+          <span class="status-dot"></span>
+          <span>Yerel SQLite Aktif</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-area">
+      <!-- TOP BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-menu-btn" id="btnToggleSidebar" title="Menü">☰</button>
+          <div>
+            <h1 class="page-title" id="pageTitle">Genel Bakış</h1>
+            <p class="page-subtitle" id="pageSubtitle">Oyun, film, dizi, anime, manga ve kitap yolculuğun</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="quick-search-wrap">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="globalSearch" class="quick-search" placeholder="Hızlı ara... (Ctrl+K)" autocomplete="off" />
+          </div>
+          <button class="btn-secondary btn-compact" id="btnQuickAwards" title="Yılın Ödülleri (Game Awards Tarzı)">
+            🎖️ Ödüllerim
+          </button>
+          <button class="btn-secondary btn-compact" id="btnQuickTierList" title="Yıl Sonu Tier List">
+            🏆 Tier List
+          </button>
+        </div>
+      </header>
+
+      <!-- VIEW: DASHBOARD -->
+      <section class="view active" id="view-dashboard">
+        <div class="kpi-grid" id="dashboardKpis"></div>
+
+        <div class="dashboard-columns">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>⚡ Şu An Devam Edenler</h2>
+                <p class="panel-sub">İlerlemeni tek tıkla güncelle veya bitirdiğini işaretle</p>
+              </div>
+              <button class="btn-ghost btn-sm" id="btnDashAddActive">+ Ekle</button>
+            </div>
+            <div class="active-list" id="dashboardActiveList"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>✅ Son Bitirilenler</h2>
+                <p class="panel-sub">Yakın zamanda tamamladığın yapımlar</p>
+              </div>
+              <button class="btn-ghost btn-sm" id="btnDashSeeAll">Tümünü Gör →</button>
+            </div>
+            <div class="recent-list" id="dashboardRecentList"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>📂 Kategori Özeti</h2>
+              <p class="panel-sub">Her kategorideki toplam, bitirilen ve devam eden kayıtların</p>
+            </div>
+          </div>
+          <div class="cat-overview-grid" id="dashboardCatGrid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: LIBRARY -->
+      <section class="view" id="view-library">
+        <div class="filter-bar">
+          <div class="status-pills" id="statusPills">
+            <button class="pill active" data-status="all">Tümü</button>
+            <button class="pill" data-status="in_progress">⚡ Devam Ediyor</button>
+            <button class="pill" data-status="completed">✅ Bitirdim</button>
+            <button class="pill" data-status="planned">📌 Planlıyorum</button>
+            <button class="pill" data-status="on_hold">⏸️ Beklemede</button>
+            <button class="pill" data-status="dropped">❌ Bıraktım</button>
+          </div>
+
+          <div class="filter-controls">
+            <select id="filterYear" class="select-input" title="Yıl Filtresi">
+              <option value="all">Tüm Yıllar</option>
+            </select>
+            <select id="filterSort" class="select-input" title="Sıralama">
+              <option value="updated_desc">Son Güncellenen</option>
+              <option value="end_desc">Bitiş Tarihi (Yeni → Eski)</option>
+              <option value="start_desc">Başlangıç Tarihi (Yeni → Eski)</option>
+              <option value="rating_desc">Puan (Yüksek → Düşük)</option>
+              <option value="title_asc">İsim (A → Z)</option>
+              <option value="progress_desc">Süre / İlerleme</option>
+            </select>
+            <label class="fav-toggle" title="Sadece Favoriler">
+              <input type="checkbox" id="filterFav" />
+              <span>★ Favoriler</span>
+            </label>
+            <div class="view-toggle">
+              <button class="vt-btn active" data-mode="grid" title="Afiş Kartları">▦</button>
+              <button class="vt-btn" data-mode="table" title="HLTB Liste Görünümü">☰</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="library-meta-bar">
+          <span id="libraryCountText">0 kayıt gösteriliyor</span>
+          <button class="btn-ghost btn-sm" id="btnClearFilters" style="display:none">Filtreleri Temizle</button>
+        </div>
+
+        <div id="libraryContainer" class="media-grid"></div>
+      </section>
+
+      <!-- VIEW: TIER LIST -->
+      <section class="view" id="view-tierlist">
+        <div class="tier-toolbar panel">
+          <div class="tier-toolbar-row">
+            <div class="tier-filters">
+              <div class="field-inline">
+                <label for="tierYear">Yıl</label>
+                <select id="tierYear" class="select-input"></select>
+              </div>
+              <div class="field-inline">
+                <label for="tierCategory">Kategori</label>
+                <select id="tierCategory" class="select-input">
+                  <option value="all">Tüm Kategoriler</option>
+                  <option value="game">🎮 Oyunlar</option>
+                  <option value="movie">🎬 Filmler</option>
+                  <option value="series">📺 Diziler</option>
+                  <option value="anime">🌸 Animeler</option>
+                  <option value="manga">🗯️ Mangalar</option>
+                  <option value="book">📚 Kitaplar</option>
+                </select>
+              </div>
+              <div class="field-inline">
+                <label for="tierScope">Dahil Et</label>
+                <select id="tierScope" class="select-input">
+                  <option value="completed">Sadece Bitirdiklerim</option>
+                  <option value="active_completed">Bitenler + Devam Edenler</option>
+                  <option value="all">Tüm Kayıtlar</option>
+                </select>
+              </div>
+              <div class="field-inline grow">
+                <label for="tierTitleInput">Liste Başlığı</label>
+                <input type="text" id="tierTitleInput" class="text-input" placeholder="Örn: 2026 Yıl Sonu Tier Listem" />
+              </div>
+            </div>
+
+            <div class="tier-actions">
+              <button class="btn-secondary btn-sm" id="btnTierAutoFill" title="Kayıtların puanlarına göre S-F kademelerine otomatik yerleştir">
+                ✨ Puana Göre Diz
+              </button>
+              <button class="btn-secondary btn-sm" id="btnTierAddRow" title="Yeni kademe satırı ekle">
+                + Kademe
+              </button>
+              <button class="btn-ghost btn-sm" id="btnTierReset" title="Tüm öğeleri havuza geri gönder">
+                ↺ Sıfırla
+              </button>
+              <button class="btn-primary btn-sm" id="btnTierExportPng">
+                📸 PNG İndir
+              </button>
+            </div>
+          </div>
+          <div class="tier-hint">
+            <span>💡 Kartları kademelere <strong>sürükleyip bırakabilir</strong> veya bir karta tıklayıp hızlıca kademe (S/A/B/C/D/F) atayabilirsin. Değişiklikler otomatik kaydedilir.</span>
+            <span class="save-indicator" id="tierSaveState">Kaydedildi ✓</span>
+          </div>
+        </div>
+
+        <div class="tier-board" id="tierBoard"></div>
+
+        <div class="panel tier-pool-panel">
+          <div class="panel-header">
+            <div>
+              <h2>📦 Sıralanmamış Havuz (<span id="tierPoolCount">0</span>)</h2>
+              <p class="panel-sub">Seçili yıl ve kategoriye uyan ama henüz kademeye yerleştirilmemiş kayıtlar</p>
+            </div>
+          </div>
+          <div class="tier-pool dropzone" id="tierPool" data-tier="__pool__"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: PERSONAL AWARDS (GAME AWARDS STYLE) -->
+      <section class="view" id="view-awards">
+        <div class="awards-hero panel">
+          <div class="awards-hero-top">
+            <div class="awards-list-controls">
+              <div class="field-inline">
+                <label for="awardsListSelect">Ödül Listesi</label>
+                <div class="inline-row">
+                  <select id="awardsListSelect" class="select-input"></select>
+                  <button type="button" class="btn-secondary btn-sm" id="btnNewAwardList" title="Yeni özel ödül listesi oluştur">+ Yeni Liste</button>
+                  <button type="button" class="btn-danger-outline btn-sm" id="btnDeleteAwardList" style="display:none" title="Bu özel listeyi sil">🗑️</button>
+                </div>
+              </div>
+              <div class="field-inline grow">
+                <label for="awardsTitleInput">Tören / Liste Başlığı</label>
+                <input type="text" id="awardsTitleInput" class="text-input" placeholder="Örn: 2026 Kişisel Medya Ödüllerim" />
+              </div>
+              <div class="field-inline grow">
+                <label for="awardsSubtitleInput">Alt Başlık (Opsiyonel)</label>
+                <input type="text" id="awardsSubtitleInput" class="text-input" placeholder="Örn: Yılın en unutulmaz oyun, film, dizi ve animeleri" />
+              </div>
+            </div>
+
+            <div class="awards-actions">
+              <button type="button" class="btn-gold" id="btnAddAwardCategory">+ Yeni Başlık Ekle</button>
+              <select id="awardsTemplateSelect" class="select-input" title="Hazır başlık şablonu ekle">
+                <option value="">✨ Hazır Şablon Ekle...</option>
+                <option value="mixed">🏆 Genel Medya Ödülleri (8 Başlık)</option>
+                <option value="game_awards">🎮 Game Awards Tarzı (8 Başlık)</option>
+                <option value="anime_manga">🌸 Anime &amp; Manga Ödülleri (6 Başlık)</option>
+                <option value="fun_personal">🔥 Eğlenceli &amp; Kişisel Ödüller (6 Başlık)</option>
+              </select>
+              <button type="button" class="btn-primary btn-sm" id="btnAwardsExportPng">📸 Ödül Afişi (PNG)</button>
+            </div>
+          </div>
+
+          <div class="tier-hint">
+            <span>🎖️ Kendi istediğin ödül başlıklarını ekle, her başlığa kütüphanenden <strong>Kazanan</strong> (ve istersen <strong>Adaylar</strong>) seç, sırasını ayarla ve afiş olarak indir.</span>
+            <span class="save-indicator" id="awardsSaveState">Hazır</span>
+          </div>
+        </div>
+
+        <div class="awards-grid" id="awardsGrid"></div>
+      </section>
+
+      <!-- VIEW: STATS / YEAR WRAPPED -->
+      <section class="view" id="view-stats">
+        <div class="stats-header-bar panel">
+          <div>
+            <h2 id="statsHeading">Yıl Özeti</h2>
+            <p class="panel-sub">Bitirdiğin yapımlar, harcadığın süreler ve favorilerin</p>
+          </div>
+          <div class="field-inline">
+            <label for="statsYearSelect">Dönem</label>
+            <select id="statsYearSelect" class="select-input"></select>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="statsKpis"></div>
+
+        <div class="stats-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>📅 Aylara Göre Bitirilenler</h2>
+                <p class="panel-sub">Yıl içindeki tamamlanma tempon</p>
+              </div>
+            </div>
+            <div class="month-chart" id="statsMonthChart"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>🎯 Kategori Dağılımı &amp; Toplam Süre/Miktar</h2>
+                <p class="panel-sub">Kategorilere göre bitirilenler ve ilerleme toplamları</p>
+              </div>
+            </div>
+            <div class="cat-stats-bars" id="statsCatBars"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>🌟 En Yüksek Puanlı Yapımlar</h2>
+              <p class="panel-sub">Bu dönemin yıldızları</p>
+            </div>
+          </div>
+          <div class="top-rated-grid" id="statsTopRated"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: SETTINGS & BACKUP -->
+      <section class="view" id="view-settings">
+        <div class="settings-grid">
+          <div class="panel">
+            <h2>💾 Yedekleme &amp; Dışa Aktarma</h2>
+            <p class="panel-sub">Tüm kayıtların ve Tier List'lerin bilgisayarında <code>medya-takip/data/media_tracker.db</code> dosyasında tutulur. İstediğin zaman tam yedek alabilirsin.</p>
+            <div class="settings-actions">
+              <button class="btn-primary" id="btnExportJson">⬇️ Tam Yedek İndir (JSON)</button>
+              <button class="btn-secondary" id="btnExportCsv">📄 Excel / CSV Olarak İndir</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>📥 Yedekten Geri Yükle</h2>
+            <p class="panel-sub">Daha önce indirdiğin JSON yedeğini mevcut kayıtlarınla birleştirebilir veya tamamen değiştirebilirsin.</p>
+            <div class="settings-actions">
+              <label class="btn-secondary file-btn">
+                📂 JSON Seç (Birleştir)
+                <input type="file" id="inputImportMerge" accept=".json" hidden />
+              </label>
+              <label class="btn-danger-outline file-btn">
+                ♻️ JSON Seç (Üzerine Yaz)
+                <input type="file" id="inputImportReplace" accept=".json" hidden />
+              </label>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>🧪 Hızlı Başlangıç / Örnek Veriler</h2>
+            <p class="panel-sub">Uygulamayı hemen denemek için her kategoriden örnek kayıtlar ekleyebilirsin (sonra istediğin gibi silebilirsin).</p>
+            <div class="settings-actions">
+              <button class="btn-secondary" id="btnSeedSamples">✨ Örnek Kayıtlar Ekle</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>🖥️ Uygulama Kontrolü</h2>
+            <p class="panel-sub">Arka plandaki yerel Python sunucusunu güvenle kapatmak için aşağıdaki düğmeyi kullanabilirsin (pencereyi kapatman da yeterlidir).</p>
+            <div class="settings-actions">
+              <button class="btn-danger-outline" id="btnShutdownApp">⏻ Sunucuyu Kapat</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ADD / EDIT ENTRY MODAL -->
+  <div class="modal-backdrop" id="entryModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h2 id="modalTitle">Yeni Kayıt Ekle</h2>
+        <button class="icon-btn" id="btnCloseModal" title="Kapat (Esc)">✕</button>
+      </div>
+
+      <form id="entryForm" class="modal-body">
+        <input type="hidden" id="fId" />
+
+        <!-- Category Selector Chips -->
+        <div class="form-group">
+          <label>Kategori</label>
+          <div class="category-picker" id="categoryPicker">
+            <button type="button" class="cat-chip active" data-cat="game">🎮 Oyun</button>
+            <button type="button" class="cat-chip" data-cat="movie">🎬 Film</button>
+            <button type="button" class="cat-chip" data-cat="series">📺 Dizi</button>
+            <button type="button" class="cat-chip" data-cat="anime">🌸 Anime</button>
+            <button type="button" class="cat-chip" data-cat="manga">🗯️ Manga</button>
+            <button type="button" class="cat-chip" data-cat="book">📚 Kitap</button>
+          </div>
+        </div>
+
+        <!-- Online Auto-Search Strip -->
+        <div class="online-search-box">
+          <div class="online-search-row">
+            <input type="text" id="onlineSearchInput" class="text-input" placeholder="İsim yazıp internetten otomatik kapak &amp; bilgi bul..." />
+            <button type="button" class="btn-secondary" id="btnOnlineSearch">🌐 Kapak Ara</button>
+          </div>
+          <div class="online-results" id="onlineResults"></div>
+        </div>
+
+        <div class="modal-two-col">
+          <!-- Left: Cover Art -->
+          <div class="cover-editor">
+            <div class="cover-preview-box" id="coverPreviewBox">
+              <div class="cover-placeholder" id="coverPlaceholder">
+                <span class="cover-ph-icon">🎮</span>
+                <span>Kapak Yok<br/><small>Otomatik afiş oluşur</small></span>
+              </div>
+              <img id="coverPreviewImg" alt="Kapak önizleme" style="display:none" />
+            </div>
+
+            <div class="cover-controls">
+              <label class="btn-secondary btn-sm file-btn full-w">
+                🖼️ PC'den Görsel Seç
+                <input type="file" id="fCoverFile" accept="image/*" hidden />
+              </label>
+              <input type="text" id="fCoverUrl" class="text-input text-sm" placeholder="veya görsel URL yapıştır..." />
+              <button type="button" class="btn-ghost btn-xs" id="btnClearCover">Kapağı Kaldır</button>
+            </div>
+          </div>
+
+          <!-- Right: Fields -->
+          <div class="form-fields">
+            <div class="form-group">
+              <label for="fTitle">İsim *</label>
+              <input type="text" id="fTitle" class="text-input" required placeholder="Örn: Baldur's Gate 3, Interstellar, Berserk..." />
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="fStatus">Durum</label>
+                <select id="fStatus" class="select-input">
+                  <option value="in_progress">⚡ Devam Ediyor</option>
+                  <option value="completed">✅ Bitirdim</option>
+                  <option value="planned">📌 Planlıyorum</option>
+                  <option value="on_hold">⏸️ Beklemede</option>
+                  <option value="dropped">❌ Bıraktım</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="fPlatform" id="labelPlatform">Platform</label>
+                <input type="text" id="fPlatform" class="text-input" placeholder="PC, PS5, Steam..." />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="fStartDate">Başlangıç Tarihi</label>
+                  <button type="button" class="link-btn" data-today="fStartDate">Bugün</button>
+                </div>
+                <input type="date" id="fStartDate" class="text-input" />
+              </div>
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="fEndDate">Bitiş Tarihi</label>
+                  <button type="button" class="link-btn" data-today="fEndDate">Bugün</button>
+                </div>
+                <input type="date" id="fEndDate" class="text-input" />
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="fProgCurrent">İlerleme / Süre</label>
+                <input type="number" id="fProgCurrent" class="text-input" min="0" step="0.5" placeholder="0" />
+              </div>
+              <div class="form-group">
+                <label for="fProgTotal">Toplam (Ops.)</label>
+                <input type="number" id="fProgTotal" class="text-input" min="0" step="0.5" placeholder="0" />
+              </div>
+              <div class="form-group">
+                <label for="fProgUnit">Birim</label>
+                <input type="text" id="fProgUnit" class="text-input" placeholder="saat" />
+              </div>
+            </div>
+
+            <div class="form-row-2 align-center">
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="fRating">Puan (0 - 10)</label>
+                  <span class="rating-display" id="ratingValueDisplay">Puansız</span>
+                </div>
+                <input type="range" id="fRating" min="0" max="10" step="0.5" value="0" class="range-input" />
+              </div>
+              <div class="form-group">
+                <label>&nbsp;</label>
+                <label class="checkbox-pill">
+                  <input type="checkbox" id="fFavorite" />
+                  <span>★ Favorilerime Ekle</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="fNotes">Notlarım / Yorumum</label>
+              <textarea id="fNotes" class="textarea-input" rows="4" placeholder="Nasıl buldun, ne zaman bıraktın, en sevdiğin sahne veya spoiler notların..."></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-danger-outline" id="btnDeleteEntry" style="display:none">🗑️ Sil</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn-ghost" id="btnCancelModal">Vazgeç</button>
+            <button type="submit" class="btn-primary" id="btnSaveEntry">💾 Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- AWARD CATEGORY EDITOR MODAL -->
+  <div class="modal-backdrop" id="awardModal" aria-hidden="true">
+    <div class="modal-card modal-award" role="dialog" aria-modal="true" aria-labelledby="awardModalTitle">
+      <div class="modal-header">
+        <h2 id="awardModalTitle">🎖️ Yeni Ödül Başlığı</h2>
+        <button class="icon-btn" id="btnCloseAwardModal" title="Kapat (Esc)">✕</button>
+      </div>
+
+      <form id="awardForm" class="modal-body">
+        <input type="hidden" id="awId" />
+
+        <div class="form-row-award-head">
+          <div class="form-group">
+            <label for="awIcon">İkon</label>
+            <input type="text" id="awIcon" class="text-input aw-icon-input" value="🏆" maxlength="8" />
+          </div>
+          <div class="form-group">
+            <label for="awTitle">Ödül Başlığı *</label>
+            <input type="text" id="awTitle" class="text-input" required placeholder="Örn: Yılın Oyunu, En İyi Müzik, En Büyük Sürpriz..." />
+          </div>
+        </div>
+
+        <div class="emoji-bar" id="awEmojiBar">
+          <button type="button" class="emoji-btn">🏆</button>
+          <button type="button" class="emoji-btn">👑</button>
+          <button type="button" class="emoji-btn">🎮</button>
+          <button type="button" class="emoji-btn">🎬</button>
+          <button type="button" class="emoji-btn">📺</button>
+          <button type="button" class="emoji-btn">🌸</button>
+          <button type="button" class="emoji-btn">🗯️</button>
+          <button type="button" class="emoji-btn">📚</button>
+          <button type="button" class="emoji-btn">🎵</button>
+          <button type="button" class="emoji-btn">📖</button>
+          <button type="button" class="emoji-btn">🎨</button>
+          <button type="button" class="emoji-btn">⚔️</button>
+          <button type="button" class="emoji-btn">😭</button>
+          <button type="button" class="emoji-btn">🤯</button>
+          <button type="button" class="emoji-btn">😂</button>
+          <button type="button" class="emoji-btn">🔥</button>
+          <button type="button" class="emoji-btn">💎</button>
+          <button type="button" class="emoji-btn">💔</button>
+        </div>
+
+        <div class="award-picker-box">
+          <div class="award-picker-header">
+            <div class="award-picker-tabs">
+              <button type="button" class="pill active" id="tabPickWinner">🏆 Kazananı Seç</button>
+              <button type="button" class="pill" id="tabPickNominees">🎖️ Adayları Seç (<span id="awNomCount">0</span>)</button>
+            </div>
+            <div class="award-picker-filters">
+              <input type="text" id="awSearchEntry" class="text-input text-sm" placeholder="Kütüphanede ara..." />
+              <select id="awCatFilter" class="select-input text-sm">
+                <option value="all">Tüm Kategoriler</option>
+                <option value="game">🎮 Oyunlar</option>
+                <option value="movie">🎬 Filmler</option>
+                <option value="series">📺 Diziler</option>
+                <option value="anime">🌸 Animeler</option>
+                <option value="manga">🗯️ Mangalar</option>
+                <option value="book">📚 Kitaplar</option>
+              </select>
+              <label class="fav-toggle" style="padding:4px 8px;font-size:11.5px">
+                <input type="checkbox" id="awOnlyListYear" />
+                <span id="awYearFilterLabel">Sadece bu yıl</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="award-selected-summary" id="awSelectedSummary"></div>
+          <div class="award-entry-picker-grid" id="awEntryPickerGrid"></div>
+        </div>
+
+        <div class="form-group">
+          <label for="awNote">Neden Kazandı? / Kısa Ödül Notu (Opsiyonel)</label>
+          <textarea id="awNote" class="textarea-input" rows="2" placeholder="Örn: Müzikleri, finali ve atmosferiyle yılın tartışmasız en iyisiydi..."></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-danger-outline" id="btnDeleteAwardCategory" style="display:none">🗑️ Başlığı Sil</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn-ghost" id="btnCancelAwardModal">Vazgeç</button>
+            <button type="submit" class="btn-gold" id="btnSaveAwardCategory">🏆 Başlığı Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- QUICK TIER ASSIGN POPOVER -->
+  <div class="quick-tier-popover" id="quickTierPopover" style="display:none">
+    <div class="qtp-title" id="qtpTitle">Kademe Seç</div>
+    <div class="qtp-buttons" id="qtpButtons"></div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
