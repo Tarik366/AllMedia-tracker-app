@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Medya Günlüğü — Oyun, Film, Dizi, Anime, Manga &amp; Kitap Takibi</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%23a855f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b1120'/%3E%3Crect x='4' y='4' width='56' height='56' rx='13' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Cpath d='M20 44V20l12 10 12-10v24' fill='none' stroke='url(%23g)' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/library.css" />
+  <link rel="stylesheet" href="/css/features.css" />
+  <link rel="stylesheet" href="/css/archive.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -45,6 +48,10 @@
           <span class="nav-icon">🗂️</span>
           <span class="nav-text">Tüm Kütüphane</span>
           <span class="nav-badge" id="badge-all">0</span>
+        </button>
+        <button class="nav-item" data-view="calendar">
+          <span class="nav-icon">📅</span>
+          <span class="nav-text">Takvim &amp; Isı Haritası</span>
         </button>
         <button class="nav-item" data-view="tierlist">
           <span class="nav-icon">🏆</span>
@@ -216,6 +223,7 @@
               <option value="end_desc">Bitiş Tarihi (Yeni → Eski)</option>
               <option value="start_desc">Başlangıç Tarihi (Yeni → Eski)</option>
               <option value="rating_desc">Puan (Yüksek → Düşük)</option>
+              <option value="priority_desc">Bekleme Önceliği (🔥 → 👀)</option>
               <option value="title_asc">İsim (A → Z)</option>
               <option value="progress_desc">Süre / İlerleme</option>
             </select>
@@ -236,6 +244,97 @@
         </div>
 
         <div id="libraryContainer" class="media-grid"></div>
+      </section>
+
+      <!-- VIEW: CALENDAR & GITHUB ACTIVITY HEATMAP -->
+      <section class="view" id="view-calendar">
+        <!-- Top: GitHub-style Yearly Activity Heatmap -->
+        <div class="panel cal-heatmap-panel">
+          <div class="cal-heatmap-top">
+            <div>
+              <h2 id="calHeatmapHeading">🟩 Yıllık Tüketim Isı Haritası</h2>
+              <p class="panel-sub">Her kare bir günü gösterir: yeşil tonları tükettiğin içerik yoğunluğunu, turuncu nokta ise o günkü çıkış/hatırlatıcıyı belirtir.</p>
+            </div>
+            <div class="cal-top-actions">
+              <select id="calYearSelect" class="select-input"></select>
+              <button type="button" class="btn-primary btn-sm" id="btnNewCalEvent">+ Çıkış / Hatırlatıcı Ekle</button>
+            </div>
+          </div>
+
+          <div class="cal-stats-row" id="calStatsRow"></div>
+
+          <div class="gh-heatmap-scroll">
+            <div class="gh-heatmap-wrap" id="ghHeatmapWrap"></div>
+          </div>
+
+          <div class="cal-heatmap-legend">
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+              <span class="leg-item"><span class="cal-dot-ring"></span> Yaklaşan çıkış / hatırlatıcı</span>
+              <span class="leg-item"><span class="cal-dot-ring high"></span> 🔥 Çok beklenen çıkış</span>
+            </div>
+            <div class="gh-legend-scale">
+              <span>Az</span>
+              <i class="gh-cell lvl-0"></i>
+              <i class="gh-cell lvl-1"></i>
+              <i class="gh-cell lvl-2"></i>
+              <i class="gh-cell lvl-3"></i>
+              <i class="gh-cell lvl-4"></i>
+              <span>Yoğun</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom 2 Columns: Monthly Calendar + Selected Day & Upcoming -->
+        <div class="cal-lower-grid">
+          <div class="panel cal-month-panel">
+            <div class="cal-month-nav">
+              <div class="cal-month-controls">
+                <button type="button" class="icon-btn" id="btnCalPrevMonth" title="Önceki Ay">‹</button>
+                <h2 id="calMonthLabel">Aralık 2026</h2>
+                <button type="button" class="icon-btn" id="btnCalNextMonth" title="Sonraki Ay">›</button>
+              </div>
+              <button type="button" class="btn-secondary btn-xs" id="btnCalToday">Bugün</button>
+            </div>
+
+            <div class="cal-weekdays">
+              <span>Pzt</span><span>Sal</span><span>Çar</span><span>Per</span><span>Cum</span><span>Cmt</span><span>Paz</span>
+            </div>
+            <div class="cal-days-grid" id="calDaysGrid"></div>
+          </div>
+
+          <div class="cal-side-col">
+            <div class="panel cal-day-detail">
+              <div class="panel-header" style="margin-bottom:10px">
+                <div>
+                  <h2 id="calSelectedDayTitle">Seçili Gün</h2>
+                  <p class="panel-sub" id="calSelectedDaySub">Bir güne tıklayarak detayları gör</p>
+                </div>
+                <button type="button" class="btn-secondary btn-xs" id="btnAddEventOnSelectedDay">+ Bu Güne Ekle</button>
+              </div>
+              <div class="cal-day-content" id="calDayContent"></div>
+            </div>
+
+            <div class="panel cal-upcoming-panel">
+              <div class="panel-header" style="margin-bottom:8px">
+                <div>
+                  <h2>🔔 Yaklaşan Çıkışlar &amp; Planlananlar</h2>
+                  <p class="panel-sub">Gelecek oyun, film, dizi, anime ve bölüm yayınları</p>
+                </div>
+                <select id="calUpcomingSort" class="select-input text-sm" title="Yaklaşanları Sırala">
+                  <option value="date">📅 Tarihe Göre</option>
+                  <option value="priority">🔥 Heyecana Göre</option>
+                </select>
+              </div>
+              <div class="cal-upcoming-filters" id="calUpcomingFilterPills">
+                <button type="button" class="pill active" data-up-prio="all">Tümü</button>
+                <button type="button" class="pill" data-up-prio="high">🔥 Çok Bekliyorum</button>
+                <button type="button" class="pill" data-up-prio="medium">⭐ İlgimi Çekiyor</button>
+                <button type="button" class="pill" data-up-prio="low">👀 Belki</button>
+              </div>
+              <div class="cal-upcoming-list" id="calUpcomingList"></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- VIEW: TIER LIST -->
@@ -589,6 +688,16 @@
           </div>
 
           <div class="panel">
+            <h2>📅 Eksik Çıkış Tarihlerini Toplu Çek</h2>
+            <p class="panel-sub">Arşivindeki tüm oyun, film, dizi, anime, manga ve kitapların genel çıkış tarihlerini (tam tarih veya yıl) internetten tek tıkla doldur.</p>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px" id="missingReleaseDatesText">Kontrol ediliyor...</div>
+            <div class="settings-actions">
+              <button type="button" class="btn-primary btn-sm" id="btnBulkFillReleaseDates">🌐 Eksik Çıkış Tarihlerini Çek</button>
+            </div>
+            <div class="mal-result-banner" id="bulkReleaseResult" style="display:none;margin-top:8px"></div>
+          </div>
+
+          <div class="panel">
             <h2>🧪 Hızlı Başlangıç / Örnek Veriler</h2>
             <p class="panel-sub">Uygulamayı hemen denemek için her kategoriden örnek kayıtlar ekleyebilirsin (sonra istediğin gibi silebilirsin).</p>
             <div class="settings-actions">
@@ -636,8 +745,8 @@
         <!-- Online Auto-Search Strip -->
         <div class="online-search-box">
           <div class="online-search-row">
-            <input type="text" id="onlineSearchInput" class="text-input" placeholder="İsim yazıp internetten otomatik kapak &amp; bilgi bul..." />
-            <button type="button" class="btn-secondary" id="btnOnlineSearch">🌐 Kapak Ara</button>
+            <input type="text" id="onlineSearchInput" class="text-input" placeholder="İsim yazıp internetten otomatik kapak, bilgi &amp; çıkış tarihi bul..." />
+            <button type="button" class="btn-secondary" id="btnOnlineSearch">🌐 İnternetten Bul</button>
           </div>
           <div class="online-results" id="onlineResults"></div>
         </div>
@@ -685,6 +794,26 @@
               <div class="form-group">
                 <label for="fPlatform" id="labelPlatform">Platform</label>
                 <input type="text" id="fPlatform" class="text-input" placeholder="PC, PS5, Steam..." />
+              </div>
+            </div>
+
+            <div class="form-group" id="fPriorityGroup" style="display:none">
+              <label>Bekleme Heyecanı / Önceliği</label>
+              <div class="prio-picker" id="entryPriorityPicker">
+                <button type="button" class="prio-chip prio-high" data-entry-prio="high">🔥 Çok Bekliyorum</button>
+                <button type="button" class="prio-chip prio-medium active" data-entry-prio="medium">⭐ İlgimi Çekiyor</button>
+                <button type="button" class="prio-chip prio-low" data-entry-prio="low">👀 Belki Bakarım</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="label-with-action">
+                <label for="fReleaseDate">📅 Eserin Çıkış Tarihi</label>
+                <span class="release-pretty-tag" id="releaseDatePretty" style="font-size:11.5px;color:#7dd3fc;font-weight:700"></span>
+              </div>
+              <div class="online-search-row">
+                <input type="text" id="fReleaseDate" class="text-input" placeholder="YYYY-AA-GG, YYYY-AA veya sadece yıl (örn: 2022-02-25 veya 1965)" />
+                <button type="button" class="btn-secondary btn-sm" id="btnFetchReleaseDate" title="Eserin genel çıkış tarihini internetten çek">🌐 Çek</button>
               </div>
             </div>
 
@@ -738,8 +867,35 @@
             </div>
 
             <div class="form-group">
+              <div class="synopsis-box" id="synopsisBox">
+                <div class="synopsis-head">
+                  <div class="synopsis-head-left">
+                    <span class="synopsis-label">📖 Konu / Hikaye Özeti</span>
+                    <span class="synopsis-source-pill" id="synopsisSourcePill" style="display:none"></span>
+                  </div>
+                  <div class="synopsis-head-actions">
+                    <button type="button" class="btn-ghost btn-xs" id="btnToggleSynopsisLang" style="display:none" title="Orijinal İngilizce ve Türkçe çeviri arasında geç">🇬🇧 Orijinal</button>
+                    <button type="button" class="btn-secondary btn-xs" id="btnFetchSynopsis" title="Kapağa ve notlara dokunmadan sadece hikaye özetini çek">📖 Özeti Çek</button>
+                    <button type="button" class="btn-ghost btn-xs" id="btnEditSynopsis" title="Özeti düzenle">✏️</button>
+                  </div>
+                </div>
+                <div class="synopsis-read-wrap" id="synopsisReadWrap">
+                  <p class="synopsis-text clamped" id="synopsisText"></p>
+                  <button type="button" class="link-btn synopsis-expand-btn" id="btnExpandSynopsis" style="display:none">Devamını Oku ▾</button>
+                </div>
+                <div class="synopsis-edit-wrap" id="synopsisEditWrap" style="display:none">
+                  <textarea id="fSynopsis" class="textarea-input" rows="4" placeholder="Hikaye özetini buraya yazabilir veya yukarıdan '📖 Özeti Çek' ile internetten getirebilirsin..."></textarea>
+                  <div class="synopsis-edit-bar">
+                    <button type="button" class="btn-ghost btn-xs" id="btnClearSynopsis">Temizle</button>
+                    <button type="button" class="btn-secondary btn-xs" id="btnDoneEditSynopsis">✓ Tamam</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group">
               <label for="fNotes">Notlarım / Yorumum</label>
-              <textarea id="fNotes" class="textarea-input" rows="4" placeholder="Nasıl buldun, ne zaman bıraktın, en sevdiğin sahne veya spoiler notların..."></textarea>
+              <textarea id="fNotes" class="textarea-input" rows="3" placeholder="Nasıl buldun, ne zaman bıraktın, en sevdiğin sahne veya spoiler notların..."></textarea>
             </div>
           </div>
         </div>
@@ -752,6 +908,93 @@
           <div class="modal-footer-right">
             <button type="button" class="btn-ghost" id="btnCancelModal">Vazgeç</button>
             <button type="submit" class="btn-primary" id="btnSaveEntry">💾 Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CALENDAR EVENT / RELEASE REMINDER MODAL -->
+  <div class="modal-backdrop" id="calendarEventModal" aria-hidden="true">
+    <div class="modal-card modal-cal-event" role="dialog" aria-modal="true" aria-labelledby="calModalTitle">
+      <div class="modal-header">
+        <h2 id="calModalTitle">📅 Yeni Çıkış / Hatırlatıcı Ekle</h2>
+        <button type="button" class="icon-btn" id="btnCloseCalModal" title="Kapat (Esc)">✕</button>
+      </div>
+
+      <form id="calEventForm" class="modal-body">
+        <input type="hidden" id="calEvId" />
+
+        <div class="form-group">
+          <label>Kategori</label>
+          <div class="category-picker" id="calCatPicker">
+            <button type="button" class="cat-chip active" data-cal-cat="game">🎮 Oyun</button>
+            <button type="button" class="cat-chip" data-cal-cat="movie">🎬 Film</button>
+            <button type="button" class="cat-chip" data-cal-cat="series">📺 Dizi</button>
+            <button type="button" class="cat-chip" data-cal-cat="anime">🌸 Anime</button>
+            <button type="button" class="cat-chip" data-cal-cat="manga">🗯️ Manga</button>
+            <button type="button" class="cat-chip" data-cal-cat="book">📚 Kitap</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="calEvTitle">İsim *</label>
+          <div class="online-search-row">
+            <input type="text" id="calEvTitle" class="text-input" required placeholder="Örn: GTA VI, Frieren 2. Sezon, Dune: Messiah..." />
+            <button type="button" class="btn-secondary btn-sm" id="btnCalCoverSearch" title="İnternetten kapak ve çıkış tarihini otomatik bul">🌐 İnternetten Bul</button>
+          </div>
+          <div class="online-results" id="calCoverResults"></div>
+        </div>
+
+        <div class="cal-cover-editor-row">
+          <div class="cal-modal-cover-box" id="calCoverPreviewBox">
+            <div class="cal-modal-cover-ph" id="calCoverPlaceholder">🎮</div>
+            <img id="calCoverPreviewImg" alt="Kapak" style="display:none" />
+          </div>
+          <div class="cal-cover-inputs">
+            <label for="calEvCoverUrl" style="font-size:11.5px;color:var(--text-muted);font-weight:600">Kapak Görseli (Opsiyonel — Başlat deyince kütüphaneye taşınır)</label>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input type="text" id="calEvCoverUrl" class="text-input text-sm grow" placeholder="Yukarıdan 'Kapak Ara' ile seç veya görsel URL yapıştır..." />
+              <button type="button" class="btn-ghost btn-xs" id="btnCalClearCover" title="Kapağı temizle">✕</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Heyecan / Öncelik Seviyesi</label>
+          <div class="prio-picker" id="calPriorityPicker">
+            <button type="button" class="prio-chip prio-high" data-cal-prio="high">🔥 Çok Bekliyorum</button>
+            <button type="button" class="prio-chip prio-medium active" data-cal-prio="medium">⭐ İlgimi Çekiyor</button>
+            <button type="button" class="prio-chip prio-low" data-cal-prio="low">👀 Belki Bakarım</button>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="calEvDate">Çıkış / Hatırlatma Tarihi *</label>
+            <input type="date" id="calEvDate" class="text-input" required />
+            <small id="calReleaseHint" class="cal-release-hint"></small>
+          </div>
+          <div class="form-group">
+            <label for="calEvType">Tür</label>
+            <select id="calEvType" class="select-input">
+              <option value="release">🚀 Yeni Çıkış (Release)</option>
+              <option value="reminder">🔔 Kişisel Hatırlatıcı</option>
+              <option value="custom">📌 Planlanan Başlangıç</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="calEvNotes">Not (Opsiyonel)</label>
+          <textarea id="calEvNotes" class="textarea-input" rows="3" placeholder="Platform, nereden izleyeceğin veya beklentin..."></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-danger-outline" id="btnDeleteCalEv" style="display:none">🗑️ Sil</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn-ghost" id="btnCancelCalModal">Vazgeç</button>
+            <button type="submit" class="btn-primary">💾 Kaydet</button>
           </div>
         </div>
       </form>
@@ -1169,6 +1412,6 @@
   <!-- TOAST CONTAINER -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js"></script>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>

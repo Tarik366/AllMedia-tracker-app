@@ -49,12 +49,25 @@
 
       <div class="drawer-row">
         <div class="drawer-field">
+          <label for="cfgMode">Aktif Mod</label>
+          <select id="cfgMode" class="w-select">
+            <option value="progress">⚡ Devam Edenler</option>
+            <option value="backlog">📌 Backlog (Planlanan)</option>
+            <option value="calendar">📅 Aylık Takvim</option>
+            <option value="releases">🚀 Çıkışlar (Ay / Yakında)</option>
+            <option value="summary">📊 Kategori Özeti</option>
+          </select>
+        </div>
+        <div class="drawer-field">
           <label for="cfgDensity">Görünüm</label>
           <select id="cfgDensity" class="w-select">
             <option value="poster">Afişli Kartlar</option>
             <option value="compact">Kompakt Liste</option>
           </select>
         </div>
+      </div>
+
+      <div class="drawer-row">
         <div class="drawer-field">
           <label for="cfgMaxItems">Maks. Kayıt</label>
           <select id="cfgMaxItems" class="w-select">
@@ -63,6 +76,9 @@
             <option value="20">20 kayıt</option>
             <option value="50">50 kayıt</option>
           </select>
+        </div>
+        <div class="drawer-field" style="justify-content:flex-end">
+          <label class="w-check" style="padding:5px 0"><input type="checkbox" id="cfgHideTabs" /> <span>🪟 Sade Mod (Sekmesiz)</span></label>
         </div>
       </div>
 
@@ -83,18 +99,30 @@
       </div>
     </section>
 
-    <!-- MODE TABS (Progress / Backlog / Summary) -->
-    <nav class="w-tabs">
-      <button type="button" class="w-tab active" data-tab="progress">
-        <span>⚡ Devam</span>
+    <!-- MODE TABS (Progress / Backlog / Calendar / Releases / Summary) -->
+    <nav class="w-tabs" id="wTabs">
+      <button type="button" class="w-tab active" data-tab="progress" title="Devam Edenler">
+        <span>⚡</span>
+        <span class="w-tab-lbl">Devam</span>
         <span class="w-tab-count" id="tabCountProgress">0</span>
       </button>
-      <button type="button" class="w-tab" data-tab="backlog">
-        <span>📌 Backlog</span>
+      <button type="button" class="w-tab" data-tab="backlog" title="Planlananlar (Backlog)">
+        <span>📌</span>
+        <span class="w-tab-lbl">Plan</span>
         <span class="w-tab-count" id="tabCountBacklog">0</span>
       </button>
-      <button type="button" class="w-tab" data-tab="summary">
-        <span>📊 Özet</span>
+      <button type="button" class="w-tab" data-tab="calendar" title="Aylık Takvim">
+        <span>📅</span>
+        <span class="w-tab-lbl">Takvim</span>
+      </button>
+      <button type="button" class="w-tab" data-tab="releases" title="Çıkışlar & Yaklaşanlar">
+        <span>🚀</span>
+        <span class="w-tab-lbl">Çıkış</span>
+        <span class="w-tab-count" id="tabCountReleases">0</span>
+      </button>
+      <button type="button" class="w-tab" data-tab="summary" title="Kategori Özeti">
+        <span>📊</span>
+        <span class="w-tab-lbl">Özet</span>
       </button>
     </nav>
 

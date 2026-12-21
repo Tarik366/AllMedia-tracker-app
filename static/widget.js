@@ -14,8 +14,33 @@
     book:   { label: "Kitaplar", singular: "Kitap", icon: "📚", color: "#10b981", grad: ["#059669", "#064e3b"] },
   };
 
+  const PRIORITY_META = {
+    high:   { label: "Çok Beklenen", icon: "🔥", rank: 3 },
+    medium: { label: "İlgimi Çekiyor", icon: "⭐", rank: 2 },
+    low:    { label: "Belki", icon: "👀", rank: 1 },
+  };
+  const getPrio = (p) => PRIORITY_META[p] || PRIORITY_META.medium;
+
+  const MONTHS_TR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+  const FULL_MONTHS_TR = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+  ];
+  const EVENT_TYPE_LABEL = {
+    release: "🚀 Çıkış",
+    reminder: "🔔 Hatırlatıcı",
+    custom: "📌 Plan",
+    planned: "📌 Backlog",
+    episode_air: "📺 Bölüm",
+  };
+
+  const nowInit = new Date();
   const state = {
     entries: [],
+    calData: null,
+    calYear: nowInit.getFullYear(),
+    calMonth: nowInit.getMonth(),
+    selectedDate: `${nowInit.getFullYear()}-${String(nowInit.getMonth() + 1).padStart(2, "0")}-${String(nowInit.getDate()).padStart(2, "0")}`,
     searchEngines: {},
     config: {
       default_tab: "progress",
@@ -27,6 +52,9 @@
       max_items: 12,
       show_search_btn: true,
       show_progress_bar: true,
+      hide_tabs: false,
+      releases_scope: "month",
+      releases_hype_only: false,
       auto_refresh_sec: 10,
     },
     activeTab: "progress",
@@ -52,6 +80,34 @@
   function todayStr() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function isoDate(y, m, d) {
+    return `${String(y).padStart(4, "0")}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+
+  function formatDateTR(iso) {
+    if (!iso) return "";
+    const parts = String(iso).split("-");
+    if (parts.length !== 3) return iso;
+    const mIdx = parseInt(parts[1], 10) - 1;
+    return `${parseInt(parts[2], 10)} ${MONTHS_TR[mIdx] || parts[1]} ${parts[0]}`;
+  }
+
+  function daysBetweenToday(iso) {
+    if (!iso) return 0;
+    const t = new Date(todayStr() + "T00:00:00");
+    const target = new Date(iso + "T00:00:00");
+    if (isNaN(target)) return 0;
+    return Math.round((target - t) / 86400000);
+  }
+
+  function activityLevel(count) {
+    if (!count || count <= 0) return 0;
+    if (count === 1) return 1;
+    if (count === 2) return 2;
+    if (count === 3) return 3;
+    return 4;
   }
 
   function formatNumber(n) {
@@ -96,8 +152,12 @@
 
   async function loadAllData(silent = false) {
     try {
-      const entriesRes = await api("/api/entries");
+      const [entriesRes, calRes] = await Promise.all([
+        api("/api/entries"),
+        api(`/api/calendar?year=${state.calYear}`).catch(() => null),
+      ]);
       state.entries = entriesRes.entries || [];
+      if (calRes) state.calData = calRes;
       try {
         const seRes = await api("/api/settings/search-engines");
         state.searchEngines = seRes.search_engines || {};
@@ -114,6 +174,19 @@
       $("#wBody").innerHTML = `<div class="w-empty"><div class="w-empty-icon">⚠️</div><strong>Veriler yüklenemedi</strong><span style="font-size:11.5px">${esc(err.message)}</span></div>`;
       if (!silent) showToast("Bağlantı hatası");
     }
+  }
+
+  async function ensureCalendarYearLoaded() {
+    if (state.calData && Number(state.calData.year) === state.calYear) {
+      renderWidget();
+      return;
+    }
+    try {
+      state.calData = await api(`/api/calendar?year=${state.calYear}`);
+    } catch {
+      // keep previous if failed
+    }
+    renderWidget();
   }
 
   async function loadConfig() {
@@ -195,6 +268,7 @@
         <span>${cat.icon} ${cat.label}</span>
       </label>`).join("");
 
+    if ($("#cfgMode")) $("#cfgMode").value = state.activeTab || "progress";
     $("#cfgDensity").value = state.config.density || "poster";
     $("#cfgMaxItems").value = String(state.config.max_items || 12);
     const opPct = Math.round((Number(state.config.opacity) || 0.96) * 100);
@@ -202,6 +276,265 @@
     $("#cfgOpacityVal").textContent = `%${opPct}`;
     $("#cfgProgBar").checked = state.config.show_progress_bar !== false;
     $("#cfgSearchBtn").checked = state.config.show_search_btn !== false;
+    if ($("#cfgHideTabs")) $("#cfgHideTabs").checked = Boolean(state.config.hide_tabs);
+    if ($("#wTabs")) $("#wTabs").classList.toggle("is-hidden", Boolean(state.config.hide_tabs));
+  }
+
+  function renderMiniCoverHtml(coverUrl, entryId, catKey, compact = false) {
+    const cat = CATEGORIES[catKey] || CATEGORIES.game;
+    if (compact) return `<span class="w-compact-icon">${cat.icon}</span>`;
+    let finalCover = coverUrl || "";
+    if (!finalCover && entryId) {
+      const found = state.entries.find((e) => e.id === Number(entryId));
+      if (found?.cover_url) finalCover = found.cover_url;
+    }
+    return `<div class="w-poster">
+      ${finalCover
+        ? `<img src="${esc(resolveCover(finalCover))}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+           <div class="w-gen-poster" style="display:none;background:linear-gradient(135deg,${cat.grad[0]},${cat.grad[1]})">${cat.icon}</div>`
+        : `<div class="w-gen-poster" style="background:linear-gradient(135deg,${cat.grad[0]},${cat.grad[1]})">${cat.icon}</div>`}
+    </div>`;
+  }
+
+  function filterScheduledItems(items, enabledSet) {
+    return (items || []).filter((item) => {
+      if (!enabledSet.has(item.category)) return false;
+      if (state.activeCat !== "all" && item.category !== state.activeCat) return false;
+      return true;
+    });
+  }
+
+  function renderCalendarTab(enabledSet) {
+    const y = state.calYear;
+    const m = state.calMonth;
+    const actMap = state.calData?.activity_days || {};
+    const schedMap = state.calData?.scheduled_days || {};
+    const todayIso = state.calData?.today || todayStr();
+
+    const firstDay = new Date(y, m, 1);
+    const startPad = (firstDay.getDay() + 6) % 7;
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const prevMonthDays = new Date(y, m, 0).getDate();
+    const totalCells = Math.ceil((startPad + daysInMonth) / 7) * 7;
+
+    const cellsHtml = [];
+    for (let i = 0; i < totalCells; i++) {
+      let cy = y, cm = m, cd = 1, other = false;
+      if (i < startPad) {
+        other = true;
+        cd = prevMonthDays - startPad + i + 1;
+        cm = m - 1;
+        if (cm < 0) { cm = 11; cy = y - 1; }
+      } else if (i >= startPad + daysInMonth) {
+        other = true;
+        cd = i - (startPad + daysInMonth) + 1;
+        cm = m + 1;
+        if (cm > 11) { cm = 0; cy = y + 1; }
+      } else {
+        cd = i - startPad + 1;
+      }
+      const dt = isoDate(cy, cm, cd);
+      const acts = actMap[dt] || [];
+      const scheds = filterScheduledItems(schedMap[dt] || [], enabledSet);
+      const lvl = activityLevel(acts.length);
+      const hasHigh = scheds.some((s) => s.priority === "high");
+      const cls = [
+        "w-cal-cell",
+        other ? "other" : "",
+        dt === todayIso ? "is-today" : "",
+        dt === state.selectedDate ? "selected" : "",
+        lvl > 0 ? `act-lvl-${lvl}` : "",
+        hasHigh ? "has-high" : (scheds.length ? "has-sched" : ""),
+      ].filter(Boolean).join(" ");
+
+      const dots = [
+        lvl > 0 ? `<i class="w-dot-act lvl-${lvl}"></i>` : "",
+        scheds.length > 0 ? `<i class="w-dot-rel ${hasHigh ? "high" : ""}"></i>` : "",
+      ].join("");
+
+      cellsHtml.push(`
+        <button type="button" class="${cls}" data-wcal-day="${dt}" title="${formatDateTR(dt)} · ${acts.length} aktivite · ${scheds.length} çıkış">
+          <span class="w-cal-num">${cd}</span>
+          <span class="w-cal-dots">${dots}</span>
+        </button>`);
+    }
+
+    // Selected Day Detail
+    const selDt = state.selectedDate;
+    const selActs = (actMap[selDt] || []).filter((a) => enabledSet.has(a.category) && (state.activeCat === "all" || a.category === state.activeCat));
+    const selScheds = filterScheduledItems(schedMap[selDt] || [], enabledSet).sort(
+      (a, b) => getPrio(b.priority).rank - getPrio(a.priority).rank
+    );
+    const compact = state.config.density === "compact";
+    const showSearch = state.config.show_search_btn !== false;
+
+    let detailHtml = "";
+    if (!selScheds.length && !selActs.length) {
+      detailHtml = `<div class="w-cal-empty-day">Bu gün için kayıtlı aktivite veya çıkış yok.</div>`;
+    } else {
+      if (selScheds.length) {
+        detailHtml += `<div class="w-cal-subhead">🚀 Çıkışlar &amp; Planlananlar</div>`;
+        detailHtml += selScheds.map((s) => {
+          const cat = CATEGORIES[s.category] || CATEGORIES.game;
+          const isHigh = s.priority === "high";
+          const po = getPrio(s.priority);
+          const canPromote = s.source === "custom" && !s.linked_entry_id;
+          return `
+            <div class="w-item ${compact ? "compact" : ""} ${isHigh ? "is-high-hype" : ""}" style="--item-c:${cat.color}">
+              ${renderMiniCoverHtml(s.cover_url, s.entry_id || s.linked_entry_id, s.category, compact)}
+              <div class="w-item-info">
+                <div class="w-item-title" title="${esc(s.title)}">${esc(s.title)}</div>
+                <div class="w-item-meta">
+                  <span class="w-prio-badge prio-${s.priority || "medium"}">${po.icon} ${po.label}</span>
+                  <span>${EVENT_TYPE_LABEL[s.event_type] || "🚀 Çıkış"}</span>
+                </div>
+              </div>
+              <div class="w-item-actions">
+                ${showSearch ? `<button type="button" class="w-act-btn" data-search-title="${esc(s.title)}" data-search-cat="${esc(s.category)}" title="Ara">🔎</button>` : ""}
+                ${canPromote ? `<button type="button" class="w-act-btn done" data-cal-promote="${s.id}" title="Kütüphaneye ekle ve başlat">▶</button>` : ""}
+              </div>
+            </div>`;
+        }).join("");
+      }
+      if (selActs.length) {
+        detailHtml += `<div class="w-cal-subhead">🟩 Tüketilen İçerikler</div>`;
+        detailHtml += selActs.map((a) => {
+          const cat = CATEGORIES[a.category] || CATEGORIES.game;
+          return `
+            <div class="w-item ${compact ? "compact" : ""}" style="--item-c:#26a641">
+              ${renderMiniCoverHtml("", a.entry_id, a.category, compact)}
+              <div class="w-item-info">
+                <div class="w-item-title" title="${esc(a.title)}">${esc(a.title)}</div>
+                <div class="w-item-meta">
+                  <span style="color:${cat.color}">${cat.icon} ${cat.singular}</span>
+                  <span>•</span>
+                  <span>${esc(a.detail)}</span>
+                </div>
+              </div>
+            </div>`;
+        }).join("");
+      }
+    }
+
+    return `
+      <div class="w-cal-wrap">
+        <div class="w-cal-nav">
+          <div class="w-cal-nav-left">
+            <button type="button" class="w-cal-nav-btn" data-wcal-nav="-1" title="Önceki Ay">‹</button>
+            <strong class="w-cal-month-lbl">${FULL_MONTHS_TR[m]} ${y}</strong>
+            <button type="button" class="w-cal-nav-btn" data-wcal-nav="1" title="Sonraki Ay">›</button>
+          </div>
+          <button type="button" class="w-cal-today-btn" data-wcal-today="1">Bugün</button>
+        </div>
+        <div class="w-cal-weekdays">
+          <span>Pt</span><span>Sa</span><span>Ça</span><span>Pe</span><span>Cu</span><span>Ct</span><span>Pz</span>
+        </div>
+        <div class="w-cal-grid">${cellsHtml.join("")}</div>
+        <div class="w-cal-day-box">
+          <div class="w-cal-day-head">
+            <strong>📌 ${formatDateTR(selDt)}</strong>
+            <span>${selActs.length} aktivite · ${selScheds.length} çıkış</span>
+          </div>
+          <div class="w-cal-day-list">${detailHtml}</div>
+        </div>
+      </div>`;
+  }
+
+  function renderReleasesTab(enabledSet) {
+    const scope = state.config.releases_scope === "upcoming" ? "upcoming" : "month";
+    const hypeOnly = Boolean(state.config.releases_hype_only);
+    const compact = state.config.density === "compact";
+    const showSearch = state.config.show_search_btn !== false;
+    const maxItems = Number(state.config.max_items) || 12;
+
+    let rawList = [];
+    if (scope === "month") {
+      const prefix = `${String(state.calYear).padStart(4, "0")}-${String(state.calMonth + 1).padStart(2, "0")}-`;
+      const schedMap = state.calData?.scheduled_days || {};
+      for (const [dt, items] of Object.entries(schedMap)) {
+        if (!dt.startsWith(prefix)) continue;
+        for (const it of items) {
+          rawList.push({ ...it, days_left: daysBetweenToday(dt) });
+        }
+      }
+    } else {
+      rawList = (state.calData?.upcoming || []).map((it) => ({
+        ...it,
+        days_left: it.days_left !== undefined ? Number(it.days_left) : daysBetweenToday(it.event_date),
+      }));
+    }
+
+    let list = filterScheduledItems(rawList, enabledSet);
+    if (hypeOnly) {
+      list = list.filter((it) => it.priority === "high");
+    }
+    list.sort(
+      (a, b) =>
+        a.event_date.localeCompare(b.event_date) ||
+        (getPrio(b.priority).rank - getPrio(a.priority).rank) ||
+        a.title.localeCompare(b.title, "tr")
+    );
+
+    const totalMatching = list.length;
+    list = list.slice(0, maxItems);
+
+    const monthNavHtml = scope === "month"
+      ? `<div class="w-cal-nav" style="margin-bottom:4px">
+           <div class="w-cal-nav-left">
+             <button type="button" class="w-cal-nav-btn" data-wcal-nav="-1" title="Önceki Ay">‹</button>
+             <strong class="w-cal-month-lbl">${FULL_MONTHS_TR[state.calMonth]} ${state.calYear} Çıkışları</strong>
+             <button type="button" class="w-cal-nav-btn" data-wcal-nav="1" title="Sonraki Ay">›</button>
+           </div>
+           <button type="button" class="w-cal-today-btn" data-wcal-today="1">Bu Ay</button>
+         </div>`
+      : "";
+
+    const cardsHtml = list.length
+      ? list.map((item) => {
+          const cat = CATEGORIES[item.category] || CATEGORIES.game;
+          const isHigh = item.priority === "high";
+          const po = getPrio(item.priority);
+          const d = Number(item.days_left);
+          let pillTxt = d === 0 ? "BUGÜN!" : (d === 1 ? "YARIN" : (d > 1 ? `${d}g` : "Çıktı"));
+          let pillCls = d === 0 ? "today" : (d > 0 && d <= 7 ? "soon" : (d < 0 ? "past" : ""));
+          const canPromote = item.source === "custom" && !item.linked_entry_id;
+
+          return `
+            <div class="w-item ${compact ? "compact" : ""} ${isHigh ? "is-high-hype" : ""}" style="--item-c:${cat.color}">
+              ${renderMiniCoverHtml(item.cover_url, item.entry_id || item.linked_entry_id, item.category, compact)}
+              <div class="w-item-info">
+                <div class="w-item-title" title="${esc(item.title)}">${esc(item.title)}</div>
+                <div class="w-item-meta">
+                  <span class="w-prio-badge prio-${item.priority || "medium"}">${po.icon} ${po.label}</span>
+                  <span>📅 ${formatDateTR(item.event_date)}</span>
+                </div>
+              </div>
+              <div class="w-item-actions">
+                <span class="w-cd-pill ${pillCls}">${pillTxt}</span>
+                ${showSearch ? `<button type="button" class="w-act-btn" data-search-title="${esc(item.title)}" data-search-cat="${esc(item.category)}" title="Ara">🔎</button>` : ""}
+                ${canPromote ? `<button type="button" class="w-act-btn done" data-cal-promote="${item.id}" title="Kütüphaneye al ve başlat">▶</button>` : ""}
+              </div>
+            </div>`;
+        }).join("") + (totalMatching > maxItems
+          ? `<div style="text-align:center;font-size:11px;color:var(--text-dim);padding:4px">+${totalMatching - maxItems} çıkış daha</div>`
+          : "")
+      : `<div class="w-empty">
+           <div class="w-empty-icon">🚀</div>
+           <strong>${scope === "month" ? `${FULL_MONTHS_TR[state.calMonth]} ${state.calYear} için çıkış yok` : "Yaklaşan çıkış yok"}</strong>
+           <span style="font-size:11.5px">${hypeOnly ? "🔥 filtresini kaldırıp tüm önceliklere bakabilirsin." : "Ana uygulamada Takvim'den yeni oyun/film/dizi/anime çıkışları ekleyebilirsin."}</span>
+         </div>`;
+
+    return `
+      <div class="w-rel-toolbar">
+        <div class="w-rel-scope">
+          <button type="button" class="w-mini-pill ${scope === "month" ? "active" : ""}" data-rel-scope="month">🗓️ Bu Ay</button>
+          <button type="button" class="w-mini-pill ${scope === "upcoming" ? "active" : ""}" data-rel-scope="upcoming">🔭 Yaklaşanlar</button>
+        </div>
+        <button type="button" class="w-mini-pill hype ${hypeOnly ? "active" : ""}" data-rel-hype="1" title="Sadece 🔥 Çok Beklenenleri göster">🔥 Hype</button>
+      </div>
+      ${monthNavHtml}
+      ${cardsHtml}
+    `;
   }
 
   /* -------------------- Rendering -------------------- */
@@ -222,12 +555,23 @@
     const scoped = state.entries.filter((e) => enabledSet.has(e.category));
     const activeAll = scoped.filter((e) => e.status === "in_progress");
     const backlogAll = scoped.filter((e) => e.status === "planned");
+    const upcomingCount = (state.calData?.upcoming || []).filter((u) => enabledSet.has(u.category)).length;
 
     $("#tabCountProgress").textContent = activeAll.length;
     $("#tabCountBacklog").textContent = backlogAll.length;
-    $("#wSubCounter").textContent = `${activeAll.length} devam · ${backlogAll.length} backlog`;
+    if ($("#tabCountReleases")) $("#tabCountReleases").textContent = upcomingCount;
+    if ($("#cfgMode")) $("#cfgMode").value = state.activeTab;
+
+    if (state.activeTab === "calendar") {
+      $("#wSubCounter").textContent = `📅 ${FULL_MONTHS_TR[state.calMonth]} ${state.calYear}`;
+    } else if (state.activeTab === "releases") {
+      $("#wSubCounter").textContent = `🚀 ${upcomingCount} yaklaşan çıkış`;
+    } else {
+      $("#wSubCounter").textContent = `${activeAll.length} devam · ${backlogAll.length} backlog`;
+    }
 
     $$(".w-tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === state.activeTab));
+    if ($("#wTabs")) $("#wTabs").classList.toggle("is-hidden", Boolean(state.config.hide_tabs));
 
     // Category filter pills
     const strip = $("#wCatStrip");
@@ -243,6 +587,16 @@
     }
 
     const body = $("#wBody");
+
+    if (state.activeTab === "calendar") {
+      body.innerHTML = renderCalendarTab(enabledSet);
+      return;
+    }
+
+    if (state.activeTab === "releases") {
+      body.innerHTML = renderReleasesTab(enabledSet);
+      return;
+    }
 
     if (state.activeTab === "summary") {
       body.innerHTML = `<div class="w-summary-grid">${enabledCats.map((k) => {
@@ -273,6 +627,14 @@
     let items = (isProgress ? activeAll : backlogAll).filter(
       (e) => state.activeCat === "all" || e.category === state.activeCat
     );
+    if (!isProgress) {
+      items = [...items].sort(
+        (a, b) =>
+          (getPrio(b.priority).rank - getPrio(a.priority).rank) ||
+          (b.updated_at || "").localeCompare(a.updated_at || "") ||
+          b.id - a.id
+      );
+    }
 
     const maxItems = Number(state.config.max_items) || 12;
     const totalMatching = items.length;
@@ -315,12 +677,19 @@
         : `${showSearch ? `<button type="button" class="w-act-btn" data-search-id="${e.id}" title="Ara">🔎</button>` : ""}
            <button type="button" class="w-act-btn done" data-start-id="${e.id}" title="Bugün başlat (Devam'a al)">▶ Başlat</button>`;
 
+      const isHighBacklog = !isProgress && e.priority === "high";
+      const prioObj = getPrio(e.priority);
+      const prioChip = !isProgress
+        ? `<span class="w-prio-badge prio-${e.priority || "medium"}">${prioObj.icon} ${prioObj.label}</span>`
+        : "";
+
       return `
-        <div class="w-item ${compact ? "compact" : ""}" style="--item-c:${cat.color}">
+        <div class="w-item ${compact ? "compact" : ""} ${isHighBacklog ? "is-high-hype" : ""}" style="--item-c:${cat.color}">
           ${leftVisual}
           <div class="w-item-info">
             <div class="w-item-title" title="${esc(e.title)}">${esc(e.title)}</div>
             <div class="w-item-meta">
+              ${prioChip}
               <span style="color:${cat.color}">${compact ? cat.singular : `${cat.icon} ${cat.singular}`}</span>
               <span>•</span>
               <span>${esc(progTxt)}</span>
@@ -442,6 +811,20 @@
       renderWidget();
     });
 
+    $("#cfgMode")?.addEventListener("change", (ev) => {
+      state.activeTab = ev.target.value;
+      state.config.default_tab = state.activeTab;
+      saveConfigDebounced();
+      renderWidget();
+    });
+
+    $("#cfgHideTabs")?.addEventListener("change", (ev) => {
+      state.config.hide_tabs = ev.target.checked;
+      saveConfigDebounced();
+      renderWidget();
+      showToast(state.config.hide_tabs ? "🪟 Sade Mod açıldı (⚙️'den mod değiştirebilirsin)" : "Sekme çubuğu gösteriliyor");
+    });
+
     $("#cfgDensity").addEventListener("change", (ev) => {
       state.config.density = ev.target.value;
       saveConfigDebounced();
@@ -502,6 +885,91 @@
 
     // Body actions
     $("#wBody").addEventListener("click", async (ev) => {
+      const calNav = ev.target.closest("[data-wcal-nav]");
+      if (calNav) {
+        const delta = Number(calNav.dataset.wcalNav);
+        state.calMonth += delta;
+        if (state.calMonth < 0) {
+          state.calMonth = 11;
+          state.calYear -= 1;
+        } else if (state.calMonth > 11) {
+          state.calMonth = 0;
+          state.calYear += 1;
+        }
+        await ensureCalendarYearLoaded();
+        return;
+      }
+
+      const calToday = ev.target.closest("[data-wcal-today]");
+      if (calToday) {
+        const n = new Date();
+        state.calYear = n.getFullYear();
+        state.calMonth = n.getMonth();
+        state.selectedDate = todayStr();
+        await ensureCalendarYearLoaded();
+        return;
+      }
+
+      const calDay = ev.target.closest("[data-wcal-day]");
+      if (calDay) {
+        const dt = calDay.dataset.wcalDay;
+        state.selectedDate = dt;
+        const y = parseInt(dt.slice(0, 4), 10);
+        const m = parseInt(dt.slice(5, 7), 10) - 1;
+        if (!isNaN(m)) state.calMonth = m;
+        if (!isNaN(y) && y !== state.calYear) {
+          state.calYear = y;
+          await ensureCalendarYearLoaded();
+        } else {
+          renderWidget();
+        }
+        return;
+      }
+
+      const relScope = ev.target.closest("[data-rel-scope]");
+      if (relScope) {
+        state.config.releases_scope = relScope.dataset.relScope;
+        saveConfigDebounced();
+        renderWidget();
+        return;
+      }
+
+      const relHype = ev.target.closest("[data-rel-hype]");
+      if (relHype) {
+        state.config.releases_hype_only = !state.config.releases_hype_only;
+        saveConfigDebounced();
+        renderWidget();
+        return;
+      }
+
+      const promoteBtn = ev.target.closest("[data-cal-promote]");
+      if (promoteBtn) {
+        ev.stopPropagation();
+        const id = Number(promoteBtn.dataset.calPromote);
+        try {
+          const res = await api(`/api/calendar/events/${id}/promote`, {
+            method: "POST",
+            body: JSON.stringify({ status: "in_progress" }),
+          });
+          showToast(`▶ ${res.entry.title} başlatıldı!`);
+          await loadAllData(true);
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
+      const searchByTitle = ev.target.closest("[data-search-title]");
+      if (searchByTitle) {
+        ev.stopPropagation();
+        openSearchMenu(
+          { title: searchByTitle.dataset.searchTitle, category: searchByTitle.dataset.searchCat || "game" },
+          ev.clientX,
+          ev.clientY
+        );
+        return;
+      }
+
       const jump = ev.target.closest("[data-jump-cat]");
       if (jump) {
         state.activeCat = jump.dataset.jumpCat;

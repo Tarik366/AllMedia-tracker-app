@@ -1,0 +1,1210 @@
+# -*- coding: utf-8 -*-
+"""Temiz REST API yönlendiricisi ve statik dosya sunucusu."""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from typing import Any
+
+from . import config, db, media_utils
+from .services import backup, calendar, episodes, mal_sync, search
+
+SERVER_REF: dict[str, Any] = {"httpd": None}
+
+
+class AppHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        if os.environ.get("MEDYA_DEBUG"):
+            super().log_message(format, *args)
+
+    def send_json(self, data: Any, status: int = 200) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_bytes(self, data: bytes, content_type: str, status: int = 200, cache_max_age: int = 0) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        if cache_max_age > 0:
+            self.send_header("Cache-Control", f"public, max-age={cache_max_age}")
+        else:
+            self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length > 30 * 1024 * 1024:
+            raise ValueError("İstek gövdesi çok büyük.")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError("Geçersiz JSON verisi.") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON nesnesi bekleniyor.")
+        return parsed
+
+    def _parse_id(self, path: str, prefix: str) -> int:
+        raw = path.removeprefix(prefix).strip("/")
+        if not raw.isdigit():
+            raise ValueError("Geçersiz kayıt kimliği.")
+        return int(raw)
+
+    def _parse_entry_sub_id(self, path: str, suffix: str) -> int:
+        raw = path.removeprefix("/api/entries/").removesuffix(suffix).strip("/")
+        if not raw.isdigit():
+            raise ValueError("Geçersiz kayıt kimliği.")
+        return int(raw)
+
+    def _shutdown_server(self) -> None:
+        time.sleep(0.25)
+        httpd = SERVER_REF.get("httpd")
+        if httpd:
+            httpd.shutdown()
+
+    # -------------------- HTTP Dispatch --------------------
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path == "/api/health":
+                self.send_json({"ok": True, "app": config.APP_NAME, "db": str(config.DB_PATH)})
+            elif path == "/api/entries":
+                self.handle_list_entries()
+            elif path.startswith("/api/entries/"):
+                if path.endswith("/episodes"):
+                    self.handle_list_episodes(self._parse_entry_sub_id(path, "/episodes"))
+                else:
+                    self.handle_get_entry(self._parse_id(path, "/api/entries/"))
+            elif path == "/api/tierlist":
+                self.handle_get_tierlist((qs.get("key", ["all:all"])[0] or "all:all").strip())
+            elif path == "/api/tierlists":
+                self.handle_list_tierlists()
+            elif path == "/api/awards":
+                key = (qs.get("key", [""])[0] or "").strip() or f"year:{datetime.now().year}"
+                self.handle_get_award_list(key)
+            elif path == "/api/awards/list":
+                self.handle_list_award_lists()
+            elif path == "/api/settings/search-engines":
+                self.handle_get_search_engines()
+            elif path == "/api/settings/widget":
+                self.handle_get_widget_config()
+            elif path == "/api/settings/episodes":
+                self.handle_get_episode_settings()
+            elif path == "/api/sync/mal/status":
+                self.send_json(mal_sync.get_mal_status())
+            elif path == "/api/gifs":
+                self.handle_list_gifs()
+            elif path == "/api/calendar":
+                try:
+                    yr = int((qs.get("year", [str(datetime.now().year)])[0] or str(datetime.now().year)).strip())
+                except ValueError:
+                    yr = datetime.now().year
+                self.send_json(calendar.get_calendar_overview(yr))
+            elif path.startswith("/api/gifs/file/"):
+                self.handle_serve_file(config.GIFS_DIR, Path(path.removeprefix("/api/gifs/file/")).name, "image/gif")
+            elif path.startswith("/api/covers/"):
+                self.handle_serve_file(config.COVERS_DIR, Path(path.removeprefix("/api/covers/")).name, "image/jpeg")
+            elif path == "/api/search":
+                self.handle_online_search(
+                    (qs.get("category", ["game"])[0] or "game").strip(),
+                    (qs.get("q", [""])[0] or "").strip(),
+                )
+            elif path == "/api/image-proxy":
+                self.handle_image_proxy((qs.get("url", [""])[0] or "").strip())
+            elif path == "/api/export":
+                self.send_json(backup.export_full_backup())
+            else:
+                self.handle_static(path)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            self.send_json({"error": "Bulunamadı."}, status=404)
+        except Exception as exc:
+            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+
+    def do_POST(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            if path == "/api/entries":
+                self.handle_create_entry(self.read_json_body())
+            elif path.startswith("/api/entries/") and path.endswith("/episodes/bulk"):
+                self.handle_bulk_episodes(self._parse_entry_sub_id(path, "/episodes/bulk"), self.read_json_body())
+            elif path.startswith("/api/entries/") and path.endswith("/episodes/fetch-online"):
+                self.handle_fetch_online_episodes(self._parse_entry_sub_id(path, "/episodes/fetch-online"), self.read_json_body())
+            elif path.startswith("/api/entries/") and path.endswith("/episodes/mark-up-to"):
+                self.handle_mark_episodes_up_to(self._parse_entry_sub_id(path, "/episodes/mark-up-to"), self.read_json_body())
+            elif path == "/api/covers/upload":
+                self.handle_upload_cover(self.read_json_body())
+            elif path == "/api/covers/cache":
+                self.handle_cache_cover(self.read_json_body())
+            elif path == "/api/gifs":
+                self.handle_create_gif(self.read_json_body())
+            elif path == "/api/gifs/upload":
+                self.handle_upload_gif(self.read_json_body())
+            elif path == "/api/gifs/cache":
+                self.handle_cache_gif(self.read_json_body())
+            elif path == "/api/calendar/events":
+                self.send_json({"event": calendar.create_calendar_event(self.read_json_body())}, status=201)
+            elif path.startswith("/api/calendar/events/") and path.endswith("/promote"):
+                raw_id = path.removeprefix("/api/calendar/events/").removesuffix("/promote").strip("/")
+                if not raw_id.isdigit():
+                    raise ValueError("Geçersiz etkinlik kimliği.")
+                body = self.read_json_body()
+                self.send_json({"ok": True, **calendar.promote_event_to_library(int(raw_id), status=str(body.get("status", "in_progress")))})
+            elif path == "/api/youtube/resolve":
+                url = str(self.read_json_body().get("url") or "").strip()
+                if not url:
+                    raise ValueError("YouTube linki boş bırakılamaz.")
+                self.send_json({"ok": True, **media_utils.resolve_youtube_video(url)})
+            elif path == "/api/synopsis/fetch":
+                body = self.read_json_body()
+                cat = str(body.get("category") or "game").strip()
+                title = str(body.get("title") or "").strip()
+                raw_syn = str(body.get("raw_synopsis") or "").strip()
+                if not title and not raw_syn:
+                    raise ValueError("Özet çekmek için bir isim gerekli.")
+                self.send_json({"ok": True, **search.fetch_media_synopsis(cat, title, raw_synopsis=raw_syn)})
+            elif path == "/api/release-date/fetch":
+                body = self.read_json_body()
+                cat = str(body.get("category") or "game").strip()
+                title = str(body.get("title") or "").strip()
+                if not title:
+                    raise ValueError("Çıkış tarihi çekmek için bir isim gerekli.")
+                self.send_json({"ok": True, **search.fetch_original_release_date(cat, title)})
+            elif path == "/api/entries/fill-release-dates":
+                body = self.read_json_body()
+                try:
+                    limit = int(body.get("limit", 25))
+                except (TypeError, ValueError):
+                    limit = 25
+                self.send_json({"ok": True, **search.fill_missing_release_dates(limit=limit)})
+            elif path == "/api/sync/mal/username":
+                self.handle_mal_sync_username(self.read_json_body())
+            elif path == "/api/sync/mal/xml":
+                self.handle_mal_sync_xml(self.read_json_body())
+            elif path == "/api/sync/mal/fill-covers":
+                body = self.read_json_body()
+                try:
+                    limit = int(body.get("limit", 12))
+                except (TypeError, ValueError):
+                    limit = 12
+                self.send_json(mal_sync.fill_mal_covers(limit))
+            elif path == "/api/import":
+                body = self.read_json_body()
+                self.send_json(backup.import_full_backup(body.get("data"), mode=str(body.get("mode", "merge")).strip()))
+            elif path == "/api/seed-sample":
+                self.handle_seed_sample()
+            elif path == "/api/open-external":
+                self.handle_open_external(self.read_json_body())
+            elif path == "/api/launch-widget":
+                self.handle_launch_widget()
+            elif path == "/api/shutdown":
+                self.send_json({"ok": True, "message": "Uygulama kapatılıyor..."})
+                threading.Thread(target=self._shutdown_server, daemon=True).start()
+            else:
+                self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            self.send_json({"error": "Bulunamadı."}, status=404)
+        except Exception as exc:
+            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+
+    def do_PUT(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            if path.startswith("/api/entries/"):
+                if path.endswith("/episodes/upsert"):
+                    self.handle_upsert_episode(self._parse_entry_sub_id(path, "/episodes/upsert"), self.read_json_body())
+                else:
+                    self.handle_update_entry(self._parse_id(path, "/api/entries/"), self.read_json_body(), partial=False)
+            elif path == "/api/tierlist":
+                self.handle_save_tierlist(self.read_json_body())
+            elif path == "/api/awards":
+                self.handle_save_award_list(self.read_json_body())
+            elif path == "/api/settings/search-engines":
+                self.handle_save_search_engines(self.read_json_body())
+            elif path == "/api/settings/widget":
+                self.handle_save_widget_config(self.read_json_body())
+            elif path == "/api/settings/episodes":
+                self.handle_save_episode_settings(self.read_json_body())
+            elif path.startswith("/api/gifs/"):
+                self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=False)
+            elif path.startswith("/api/calendar/events/"):
+                eid = self._parse_id(path, "/api/calendar/events/")
+                self.send_json({"event": calendar.update_calendar_event(eid, self.read_json_body())})
+            else:
+                self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            self.send_json({"error": "Kayıt bulunamadı."}, status=404)
+        except Exception as exc:
+            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+
+    def do_PATCH(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            if path.startswith("/api/entries/"):
+                self.handle_update_entry(self._parse_id(path, "/api/entries/"), self.read_json_body(), partial=True)
+            elif path.startswith("/api/gifs/"):
+                self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=True)
+            else:
+                self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            self.send_json({"error": "Kayıt bulunamadı."}, status=404)
+        except Exception as exc:
+            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+
+    def do_DELETE(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path.startswith("/api/entries/"):
+                if path.endswith("/episodes"):
+                    self.handle_delete_episodes(self._parse_entry_sub_id(path, "/episodes"), qs)
+                else:
+                    self.handle_delete_entry(self._parse_id(path, "/api/entries/"))
+            elif path.startswith("/api/gifs/"):
+                self.handle_delete_gif(self._parse_id(path, "/api/gifs/"))
+            elif path.startswith("/api/calendar/events/"):
+                eid = self._parse_id(path, "/api/calendar/events/")
+                calendar.delete_calendar_event(eid)
+                self.send_json({"ok": True, "deleted_id": eid})
+            elif path == "/api/tierlist":
+                list_key = (qs.get("key", [""])[0] or "").strip()
+                if not list_key:
+                    raise ValueError("Liste anahtarı gerekli.")
+                with db.DB_LOCK:
+                    conn = db.get_db()
+                    try:
+                        conn.execute("DELETE FROM tier_lists WHERE list_key = ?", (list_key,))
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self.send_json({"ok": True})
+            elif path == "/api/awards":
+                list_key = (qs.get("key", [""])[0] or "").strip()
+                if not list_key:
+                    raise ValueError("Liste anahtarı gerekli.")
+                with db.DB_LOCK:
+                    conn = db.get_db()
+                    try:
+                        conn.execute("DELETE FROM award_lists WHERE list_key = ?", (list_key,))
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self.send_json({"ok": True})
+            else:
+                self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            self.send_json({"error": "Kayıt bulunamadı."}, status=404)
+        except Exception as exc:
+            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+
+    # -------------------- Entries Handlers --------------------
+
+    def handle_list_entries(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                rows = conn.execute("SELECT * FROM entries ORDER BY updated_at DESC, id DESC").fetchall()
+                ep_rows = conn.execute(
+                    """
+                    SELECT entry_id,
+                           COUNT(*) AS ep_total,
+                           SUM(CASE WHEN rating > 0 THEN 1 ELSE 0 END) AS ep_rated,
+                           AVG(CASE WHEN rating > 0 THEN rating ELSE NULL END) AS ep_avg
+                    FROM episodes GROUP BY entry_id
+                    """
+                ).fetchall()
+            finally:
+                conn.close()
+        ep_map = {
+            r["entry_id"]: {
+                "episode_count": int(r["ep_total"] or 0),
+                "episode_rated_count": int(r["ep_rated"] or 0),
+                "episode_avg_rating": round(float(r["ep_avg"]), 2) if r["ep_avg"] is not None else 0,
+            }
+            for r in ep_rows
+        }
+        out = []
+        for r in rows:
+            d = db.row_to_dict(r)
+            d.update(ep_map.get(r["id"], {"episode_count": 0, "episode_rated_count": 0, "episode_avg_rating": 0}))
+            out.append(d)
+        self.send_json({"entries": out})
+
+    def handle_get_entry(self, entry_id: int) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+            finally:
+                conn.close()
+        if not row:
+            raise FileNotFoundError()
+        self.send_json({"entry": db.row_to_dict(row)})
+
+    def handle_create_entry(self, body: dict[str, Any]) -> None:
+        clean = db.sanitize_entry_payload(body, partial=False)
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                cur = conn.execute(
+                    """
+                    INSERT INTO entries (
+                        title, category, status, start_date, end_date,
+                        progress_current, progress_total, progress_unit,
+                        rating, platform_meta, notes, cover_url, favorite,
+                        external_id, source_url, tags, priority, synopsis, release_date, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        clean["title"], clean["category"], clean["status"],
+                        clean["start_date"], clean["end_date"],
+                        clean["progress_current"], clean["progress_total"], clean["progress_unit"],
+                        clean["rating"], clean["platform_meta"], clean["notes"],
+                        clean["cover_url"], clean["favorite"],
+                        clean.get("external_id", ""), clean.get("source_url", ""), clean.get("tags", ""),
+                        clean.get("priority", "medium"), clean.get("synopsis", ""), clean.get("release_date", ""),
+                        ts, ts,
+                    ),
+                )
+                eid = cur.lastrowid
+                conn.commit()
+                row = conn.execute("SELECT * FROM entries WHERE id = ?", (eid,)).fetchone()
+            finally:
+                conn.close()
+        self.send_json({"entry": db.row_to_dict(row)}, status=201)
+
+    def handle_update_entry(self, entry_id: int, body: dict[str, Any], partial: bool) -> None:
+        clean = db.sanitize_entry_payload(body, partial=partial)
+        if not clean:
+            raise ValueError("Güncellenecek alan yok.")
+        clean["updated_at"] = db.now_iso()
+        cols = ", ".join(f"{k} = ?" for k in clean.keys())
+        vals = list(clean.values()) + [entry_id]
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                if not conn.execute("SELECT id FROM entries WHERE id = ?", (entry_id,)).fetchone():
+                    raise FileNotFoundError()
+                conn.execute(f"UPDATE entries SET {cols} WHERE id = ?", vals)
+                conn.commit()
+                row = conn.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+            finally:
+                conn.close()
+        self.send_json({"entry": db.row_to_dict(row)})
+
+    def handle_delete_entry(self, entry_id: int) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "deleted_id": entry_id})
+
+    # -------------------- Tier Lists & Awards --------------------
+
+    def handle_get_tierlist(self, list_key: str) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute("SELECT * FROM tier_lists WHERE list_key = ?", (list_key,)).fetchone()
+            finally:
+                conn.close()
+        if not row:
+            self.send_json(
+                {
+                    "list_key": list_key,
+                    "title": "",
+                    "tiers": config.DEFAULT_TIERS,
+                    "placements": {t["id"]: [] for t in config.DEFAULT_TIERS},
+                    "exists": False,
+                }
+            )
+            return
+        self.send_json(
+            {
+                "list_key": row["list_key"],
+                "title": row["title"],
+                "tiers": json.loads(row["tiers_json"]),
+                "placements": json.loads(row["placements_json"]),
+                "updated_at": row["updated_at"],
+                "exists": True,
+            }
+        )
+
+    def handle_list_tierlists(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                rows = conn.execute("SELECT list_key, title, updated_at FROM tier_lists ORDER BY updated_at DESC").fetchall()
+            finally:
+                conn.close()
+        self.send_json({"tier_lists": [dict(r) for r in rows]})
+
+    def handle_save_tierlist(self, body: dict[str, Any]) -> None:
+        list_key = str(body.get("list_key", "")).strip()
+        if not list_key:
+            raise ValueError("list_key gerekli.")
+        title = str(body.get("title", "")).strip()[:160]
+        tiers = body.get("tiers") or config.DEFAULT_TIERS
+        placements = body.get("placements") or {}
+        if not isinstance(tiers, list) or not isinstance(placements, dict):
+            raise ValueError("Geçersiz tier list formatı.")
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO tier_lists (list_key, title, tiers_json, placements_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(list_key) DO UPDATE SET
+                        title = excluded.title,
+                        tiers_json = excluded.tiers_json,
+                        placements_json = excluded.placements_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (list_key, title, json.dumps(tiers, ensure_ascii=False), json.dumps(placements, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "list_key": list_key, "updated_at": ts})
+
+    def handle_get_award_list(self, list_key: str) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute("SELECT * FROM award_lists WHERE list_key = ?", (list_key,)).fetchone()
+            finally:
+                conn.close()
+        if not row:
+            self.send_json({"list_key": list_key, "title": "", "subtitle": "", "awards": [], "exists": False})
+            return
+        self.send_json(
+            {
+                "list_key": row["list_key"],
+                "title": row["title"],
+                "subtitle": row["subtitle"] or "",
+                "awards": json.loads(row["awards_json"]),
+                "updated_at": row["updated_at"],
+                "exists": True,
+            }
+        )
+
+    def handle_list_award_lists(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                rows = conn.execute(
+                    "SELECT list_key, title, subtitle, updated_at FROM award_lists ORDER BY updated_at DESC"
+                ).fetchall()
+            finally:
+                conn.close()
+        self.send_json({"award_lists": [dict(r) for r in rows]})
+
+    def handle_save_award_list(self, body: dict[str, Any]) -> None:
+        list_key = str(body.get("list_key", "")).strip()[:120]
+        if not list_key:
+            raise ValueError("list_key gerekli.")
+        title = str(body.get("title", "")).strip()[:160]
+        subtitle = str(body.get("subtitle", "")).strip()[:240]
+        awards = body.get("awards")
+        if not isinstance(awards, list):
+            raise ValueError("Geçersiz ödül listesi formatı.")
+
+        clean_awards: list[dict[str, Any]] = []
+        for idx, item in enumerate(awards):
+            if not isinstance(item, dict):
+                continue
+            atitle = str(item.get("title") or "").strip()[:120]
+            if not atitle:
+                continue
+            winner_raw = item.get("winner_id")
+            winner_id = int(winner_raw) if isinstance(winner_raw, int) or (isinstance(winner_raw, str) and winner_raw.isdigit()) else None
+            nominees_raw = item.get("nominee_ids") or []
+            nominee_ids = [int(n) for n in nominees_raw if isinstance(n, int) or (isinstance(n, str) and n.isdigit())] if isinstance(nominees_raw, list) else []
+            clean_awards.append(
+                {
+                    "id": str(item.get("id") or f"aw_{idx}_{int(time.time())}").strip()[:64],
+                    "title": atitle,
+                    "icon": str(item.get("icon") or "🏆").strip()[:12],
+                    "winner_id": winner_id,
+                    "nominee_ids": nominee_ids,
+                    "note": str(item.get("note") or "").strip()[:1000],
+                }
+            )
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO award_lists (list_key, title, subtitle, awards_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(list_key) DO UPDATE SET
+                        title = excluded.title,
+                        subtitle = excluded.subtitle,
+                        awards_json = excluded.awards_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (list_key, title, subtitle, json.dumps(clean_awards, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "list_key": list_key, "updated_at": ts})
+
+    # -------------------- Settings Handlers --------------------
+
+    def handle_get_search_engines(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute("SELECT value_json, updated_at FROM settings WHERE setting_key = 'search_engines'").fetchone()
+            finally:
+                conn.close()
+        if not row:
+            self.send_json({"search_engines": config.DEFAULT_SEARCH_ENGINES, "defaults": config.DEFAULT_SEARCH_ENGINES, "custom": False})
+            return
+        saved = json.loads(row["value_json"])
+        merged = {cat: saved.get(cat, config.DEFAULT_SEARCH_ENGINES[cat]) for cat in config.VALID_CATEGORIES}
+        self.send_json({"search_engines": merged, "defaults": config.DEFAULT_SEARCH_ENGINES, "updated_at": row["updated_at"], "custom": True})
+
+    def handle_save_search_engines(self, body: dict[str, Any]) -> None:
+        cleaned = db.sanitize_search_engines(body.get("search_engines"))
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO settings (setting_key, value_json, updated_at)
+                    VALUES ('search_engines', ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(cleaned, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "search_engines": cleaned, "updated_at": ts})
+
+    def handle_get_widget_config(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute("SELECT value_json, updated_at FROM settings WHERE setting_key = 'widget_config'").fetchone()
+            finally:
+                conn.close()
+        if not row:
+            self.send_json({"config": config.DEFAULT_WIDGET_CONFIG, "defaults": config.DEFAULT_WIDGET_CONFIG})
+            return
+        self.send_json({"config": db.sanitize_widget_config(json.loads(row["value_json"])), "defaults": config.DEFAULT_WIDGET_CONFIG, "updated_at": row["updated_at"]})
+
+    def handle_save_widget_config(self, body: dict[str, Any]) -> None:
+        clean = db.sanitize_widget_config(body.get("config", body))
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO settings (setting_key, value_json, updated_at)
+                    VALUES ('widget_config', ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(clean, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "config": clean, "updated_at": ts})
+
+    def handle_get_episode_settings(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                cfg = db.load_episode_settings(conn)
+            finally:
+                conn.close()
+        self.send_json({"settings": cfg, "has_tmdb_key": bool(cfg["tmdb_api_key"])})
+
+    def handle_save_episode_settings(self, body: dict[str, Any]) -> None:
+        clean = db.sanitize_episode_settings(body.get("settings", body))
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO settings (setting_key, value_json, updated_at)
+                    VALUES ('episode_settings', ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(clean, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "settings": clean, "has_tmdb_key": bool(clean["tmdb_api_key"]), "updated_at": ts})
+
+    # -------------------- Episodes Handlers --------------------
+
+    def handle_list_episodes(self, entry_id: int) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                payload = episodes.build_episodes_payload(conn, entry_id)
+            finally:
+                conn.close()
+        self.send_json(payload)
+
+    def handle_upsert_episode(self, entry_id: int, body: dict[str, Any]) -> None:
+        try:
+            season = max(1, min(99, int(body.get("season", 1))))
+            ep_num = max(1, min(5000, int(body.get("episode_number", 1))))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Geçersiz sezon veya bölüm numarası.") from exc
+        title = str(body.get("title") or "").strip()[:160]
+        try:
+            rating = round(max(0.0, min(10.0, float(body.get("rating") or 0))), 1)
+        except (TypeError, ValueError):
+            rating = 0.0
+        watched = 1 if (body.get("watched") or (rating > 0 and "watched" not in body)) else 0
+        note = str(body.get("note") or "").strip()[:1000]
+        air_date = db.parse_flexible_date(body.get("air_date"))
+        try:
+            runtime = max(0, min(600, int(body.get("runtime") or 0)))
+        except (TypeError, ValueError):
+            runtime = 0
+        is_filler = 1 if body.get("is_filler") else 0
+        is_recap = 1 if body.get("is_recap") else 0
+        sync_progress = bool(body.get("sync_progress", False))
+        ts = db.now_iso()
+
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                if not conn.execute("SELECT id FROM entries WHERE id = ?", (entry_id,)).fetchone():
+                    raise FileNotFoundError()
+                conn.execute(
+                    """
+                    INSERT INTO episodes (
+                        entry_id, season, episode_number, title, rating, watched, note,
+                        air_date, runtime, is_filler, is_recap, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(entry_id, season, episode_number) DO UPDATE SET
+                        title = excluded.title, rating = excluded.rating, watched = excluded.watched,
+                        note = excluded.note, air_date = excluded.air_date, runtime = excluded.runtime,
+                        is_filler = excluded.is_filler, is_recap = excluded.is_recap, updated_at = excluded.updated_at
+                    """,
+                    (entry_id, season, ep_num, title, rating, watched, note, air_date, runtime, is_filler, is_recap, ts),
+                )
+                if sync_progress:
+                    episodes.sync_entry_progress_from_episodes(conn, entry_id)
+                conn.commit()
+                payload = episodes.build_episodes_payload(conn, entry_id)
+            finally:
+                conn.close()
+        self.send_json({"ok": True, **payload})
+
+    def handle_bulk_episodes(self, entry_id: int, body: dict[str, Any]) -> None:
+        ts = db.now_iso()
+        added = 0
+        to_insert: list[tuple[int, int, str]] = []
+        if isinstance(body.get("episodes"), list):
+            for item in body["episodes"][:1000]:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    to_insert.append((max(1, min(99, int(item.get("season", 1)))), max(1, min(5000, int(item.get("episode_number", 1)))), str(item.get("title") or "").strip()[:160]))
+                except (TypeError, ValueError):
+                    continue
+        else:
+            try:
+                season = max(1, min(99, int(body.get("season", 1))))
+                count = max(1, min(500, int(body.get("count", 12))))
+                start_num = max(1, min(4500, int(body.get("start_number", 1))))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Geçersiz sezon/bölüm sayısı.") from exc
+            to_insert = [(season, n, "") for n in range(start_num, start_num + count)]
+
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                if not conn.execute("SELECT id FROM entries WHERE id = ?", (entry_id,)).fetchone():
+                    raise FileNotFoundError()
+                for s, n, t in to_insert:
+                    cur = conn.execute(
+                        "INSERT OR IGNORE INTO episodes (entry_id, season, episode_number, title, rating, watched, note, updated_at) VALUES (?, ?, ?, ?, 0, 0, '', ?)",
+                        (entry_id, s, n, t, ts),
+                    )
+                    if cur.rowcount > 0:
+                        added += 1
+                    elif t:
+                        conn.execute(
+                            "UPDATE episodes SET title = ? WHERE entry_id = ? AND season = ? AND episode_number = ? AND (title IS NULL OR title = '')",
+                            (t, entry_id, s, n),
+                        )
+                conn.commit()
+                payload = episodes.build_episodes_payload(conn, entry_id)
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "added": added, **payload})
+
+    def handle_mark_episodes_up_to(self, entry_id: int, body: dict[str, Any]) -> None:
+        try:
+            season = max(1, int(body.get("season", 1)))
+            ep_num = max(1, int(body.get("episode_number", 1)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Geçersiz sezon veya bölüm numarası.") from exc
+        sync_progress = bool(body.get("sync_progress", True))
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                if not conn.execute("SELECT id FROM entries WHERE id = ?", (entry_id,)).fetchone():
+                    raise FileNotFoundError()
+                conn.execute(
+                    "UPDATE episodes SET watched = 1, updated_at = ? WHERE entry_id = ? AND (season < ? OR (season = ? AND episode_number <= ?))",
+                    (ts, entry_id, season, season, ep_num),
+                )
+                if sync_progress:
+                    episodes.sync_entry_progress_from_episodes(conn, entry_id)
+                conn.commit()
+                payload = episodes.build_episodes_payload(conn, entry_id)
+            finally:
+                conn.close()
+        self.send_json({"ok": True, **payload})
+
+    def handle_fetch_online_episodes(self, entry_id: int, body: dict[str, Any] | None = None) -> None:
+        opts = body if isinstance(body, dict) else {}
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+                saved_cfg = db.load_episode_settings(conn)
+            finally:
+                conn.close()
+        if not row:
+            raise FileNotFoundError()
+        entry = db.row_to_dict(row)
+        if entry["category"] not in ("series", "anime"):
+            raise ValueError("Bölüm çekme sadece Diziler ve Animeler için desteklenir.")
+
+        fetch_titles = bool(opts.get("fetch_titles", saved_cfg["fetch_titles"]))
+        fetch_dates = bool(opts.get("fetch_dates_runtime", saved_cfg["fetch_dates_runtime"]))
+        fetch_filler = bool(opts.get("fetch_filler", saved_cfg["fetch_filler"]))
+        overwrite_titles = bool(opts.get("overwrite_titles", False))
+        source = str(opts.get("source") or "auto").strip()
+        if source not in ("auto", "free", "tmdb"):
+            source = "auto"
+
+        tmdb_key = saved_cfg.get("tmdb_api_key", "")
+        tmdb_lang = saved_cfg.get("tmdb_language", "tr-TR")
+        if source == "tmdb" and not tmdb_key:
+            raise ValueError("TMDB seçili ama Ayarlar'da TMDB API Key girilmemiş.")
+
+        try:
+            source_used, fetched = episodes.fetch_online_episodes(
+                entry["category"], entry["title"], entry.get("external_id", ""),
+                tmdb_api_key=tmdb_key, tmdb_language=tmdb_lang, source=source,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ValueError(f"İnternetten bölüm listesi çekilemedi: {exc}") from exc
+
+        if not fetched:
+            raise ValueError("Bu yapım için internetten bölüm listesi bulunamadı. Elle '+ Sezon/Bölüm Ekle' kullanabilirsin.")
+
+        ts = db.now_iso()
+        added = updated_meta = 0
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                for ep in fetched:
+                    ep_title = ep.get("title", "") if fetch_titles else ""
+                    ep_air = ep.get("air_date", "") if fetch_dates else ""
+                    ep_rt = int(ep.get("runtime") or 0) if fetch_dates else 0
+                    ep_fill = 1 if (fetch_filler and ep.get("is_filler")) else 0
+                    ep_recap = 1 if (fetch_filler and ep.get("is_recap")) else 0
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO episodes (
+                            entry_id, season, episode_number, title, rating, watched, note,
+                            air_date, runtime, is_filler, is_recap, updated_at
+                        ) VALUES (?, ?, ?, ?, 0, 0, '', ?, ?, ?, ?, ?)
+                        """,
+                        (entry_id, ep["season"], ep["episode_number"], ep_title, ep_air, ep_rt, ep_fill, ep_recap, ts),
+                    )
+                    if cur.rowcount > 0:
+                        added += 1
+                    else:
+                        updates, params = [], []
+                        if fetch_titles and ep_title:
+                            updates.append("title = ?" if overwrite_titles else "title = CASE WHEN title IS NULL OR title = '' THEN ? ELSE title END")
+                            params.append(ep_title)
+                        if fetch_dates:
+                            if ep_air:
+                                updates.append("air_date = CASE WHEN air_date IS NULL OR air_date = '' THEN ? ELSE air_date END")
+                                params.append(ep_air)
+                            if ep_rt > 0:
+                                updates.append("runtime = CASE WHEN runtime IS NULL OR runtime = 0 THEN ? ELSE runtime END")
+                                params.append(ep_rt)
+                        if fetch_filler and (ep_fill or ep_recap):
+                            updates.extend(["is_filler = CASE WHEN ? = 1 THEN 1 ELSE is_filler END", "is_recap = CASE WHEN ? = 1 THEN 1 ELSE is_recap END"])
+                            params.extend([ep_fill, ep_recap])
+                        if updates:
+                            params.extend([entry_id, ep["season"], ep["episode_number"]])
+                            u = conn.execute(f"UPDATE episodes SET {', '.join(updates)} WHERE entry_id = ? AND season = ? AND episode_number = ?", params)
+                            if u.rowcount > 0:
+                                updated_meta += 1
+                conn.commit()
+                payload = episodes.build_episodes_payload(conn, entry_id)
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "source": source_used, "added": added, "updated_titles": updated_meta, "fetched": len(fetched), **payload})
+
+    def handle_delete_episodes(self, entry_id: int, qs: dict[str, list[str]]) -> None:
+        clear_all = (qs.get("all", [""])[0] or "").strip() == "1"
+        season_raw = (qs.get("season", [""])[0] or "").strip()
+        ep_raw = (qs.get("episode", [""])[0] or "").strip()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                if not conn.execute("SELECT id FROM entries WHERE id = ?", (entry_id,)).fetchone():
+                    raise FileNotFoundError()
+                if clear_all:
+                    conn.execute("DELETE FROM episodes WHERE entry_id = ?", (entry_id,))
+                elif season_raw.isdigit() and ep_raw.isdigit():
+                    conn.execute("DELETE FROM episodes WHERE entry_id = ? AND season = ? AND episode_number = ?", (entry_id, int(season_raw), int(ep_raw)))
+                elif season_raw.isdigit():
+                    conn.execute("DELETE FROM episodes WHERE entry_id = ? AND season = ?", (entry_id, int(season_raw)))
+                else:
+                    raise ValueError("Silinecek sezon veya bölüm belirtilmedi.")
+                conn.commit()
+                payload = episodes.build_episodes_payload(conn, entry_id)
+            finally:
+                conn.close()
+        self.send_json({"ok": True, **payload})
+
+    # -------------------- MAL Sync Handlers --------------------
+
+    def handle_mal_sync_username(self, body: dict[str, Any]) -> None:
+        username = str(body.get("username") or "").strip()
+        if not username:
+            raise ValueError("MAL kullanıcı adını gir.")
+        include_anime = body.get("include_anime", True) is not False
+        include_manga = body.get("include_manga", True) is not False
+        mode = str(body.get("mode") or "smart").strip()
+        mode = mode if mode in ("smart", "add_only") else "smart"
+        if not include_anime and not include_manga:
+            raise ValueError("En az bir liste seçmelisin (Anime veya Manga).")
+
+        all_items, warnings = [], []
+        if include_anime:
+            try:
+                all_items.extend(mal_sync.fetch_mal_public_list(username, "anime"))
+            except ValueError as exc:
+                if not include_manga:
+                    raise
+                warnings.append(str(exc))
+        if include_manga:
+            try:
+                all_items.extend(mal_sync.fetch_mal_public_list(username, "manga"))
+            except ValueError as exc:
+                if not all_items:
+                    raise
+                warnings.append(str(exc))
+
+        stats = mal_sync.sync_external_items(all_items, mode=mode)
+        mal_sync.save_mal_sync_meta(username=username, source="username")
+        self.send_json({"ok": True, "username": username, "warnings": warnings, **stats})
+
+    def handle_mal_sync_xml(self, body: dict[str, Any]) -> None:
+        b64 = str(body.get("content_base64") or "").strip()
+        mode = str(body.get("mode") or "smart").strip()
+        mode = mode if mode in ("smart", "add_only") else "smart"
+        if not b64:
+            raise ValueError("Dosya içeriği boş.")
+        if "," in b64 and b64.startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        try:
+            raw_bytes = base64.b64decode(b64)
+        except Exception as exc:
+            raise ValueError("Dosya çözümlenemedi.") from exc
+        media_type, items = mal_sync.parse_mal_xml_bytes(raw_bytes)
+        stats = mal_sync.sync_external_items(items, mode=mode)
+        mal_sync.save_mal_sync_meta(source=f"xml:{media_type}")
+        self.send_json({"ok": True, "media_type": media_type, **stats})
+
+    # -------------------- GIF Vault Handlers --------------------
+
+    def handle_list_gifs(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                rows = conn.execute("SELECT * FROM gifs ORDER BY updated_at DESC, id DESC").fetchall()
+            finally:
+                conn.close()
+        self.send_json({"gifs": [db.gif_row_to_dict(r) for r in rows]})
+
+    def handle_create_gif(self, body: dict[str, Any]) -> None:
+        clean = db.sanitize_gif_payload(body, partial=False)
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                cur = conn.execute(
+                    "INSERT INTO gifs (title, gif_url, source_url, tags, notes, favorite, width, height, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (clean["title"], clean["gif_url"], clean["source_url"], clean["tags"], clean["notes"], clean["favorite"], clean.get("width", 0), clean.get("height", 0), ts, ts),
+                )
+                gid = cur.lastrowid
+                conn.commit()
+                row = conn.execute("SELECT * FROM gifs WHERE id = ?", (gid,)).fetchone()
+            finally:
+                conn.close()
+        self.send_json({"gif": db.gif_row_to_dict(row)}, status=201)
+
+    def handle_update_gif(self, gif_id: int, body: dict[str, Any], partial: bool) -> None:
+        clean = db.sanitize_gif_payload(body, partial=partial)
+        if not clean:
+            raise ValueError("Güncellenecek alan yok.")
+        clean["updated_at"] = db.now_iso()
+        cols = ", ".join(f"{k} = ?" for k in clean.keys())
+        vals = list(clean.values()) + [gif_id]
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                if not conn.execute("SELECT id FROM gifs WHERE id = ?", (gif_id,)).fetchone():
+                    raise FileNotFoundError()
+                conn.execute(f"UPDATE gifs SET {cols} WHERE id = ?", vals)
+                conn.commit()
+                row = conn.execute("SELECT * FROM gifs WHERE id = ?", (gif_id,)).fetchone()
+            finally:
+                conn.close()
+        self.send_json({"gif": db.gif_row_to_dict(row)})
+
+    def handle_delete_gif(self, gif_id: int) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute("DELETE FROM gifs WHERE id = ?", (gif_id,))
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "deleted_id": gif_id})
+
+    def handle_upload_gif(self, body: dict[str, Any]) -> None:
+        data_url = str(body.get("data_url") or "").strip()
+        m = re.match(r"^data:image/(gif|webp|png|jpeg|jpg);base64,(.+)$", data_url, re.IGNORECASE | re.DOTALL)
+        if not m:
+            raise ValueError("Geçerli bir GIF veya WebP görseli seçin.")
+        ext_name = m.group(1).lower()
+        ext = ".jpg" if ext_name in ("jpg", "jpeg") else f".{ext_name}"
+        try:
+            raw = base64.b64decode(m.group(2))
+        except Exception as exc:
+            raise ValueError("GIF çözümlenemedi.") from exc
+        gif_url, w, h = media_utils.save_gif_bytes(raw, ext)
+        self.send_json({"gif_url": gif_url, "width": w, "height": h, "cached": True})
+
+    def handle_cache_gif(self, body: dict[str, Any]) -> None:
+        url = str(body.get("url") or "").strip()
+        if not url:
+            raise ValueError("GIF URL'si gerekli.")
+        local_url, w, h, resolved = media_utils.cache_remote_gif(url)
+        self.send_json({"gif_url": local_url, "source_url": url, "resolved_url": resolved, "width": w, "height": h, "cached": True})
+
+    # -------------------- Covers, Search, Misc & Static --------------------
+
+    def handle_upload_cover(self, body: dict[str, Any]) -> None:
+        data_url = str(body.get("data_url", "")).strip()
+        m = re.match(r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$", data_url, re.IGNORECASE | re.DOTALL)
+        if not m:
+            raise ValueError("Geçerli bir PNG, JPG, WEBP veya GIF görseli seçin.")
+        ext_name = m.group(1).lower()
+        ext = ".jpg" if ext_name in ("jpg", "jpeg") else f".{ext_name}"
+        try:
+            raw = base64.b64decode(m.group(2))
+        except Exception as exc:
+            raise ValueError("Görsel çözümlenemedi.") from exc
+        self.send_json({"cover_url": media_utils.save_cover_bytes(raw, ext)})
+
+    def handle_cache_cover(self, body: dict[str, Any]) -> None:
+        url = str(body.get("url", "")).strip()
+        fallback_url = str(body.get("fallback_url", "")).strip()
+        fallback_urls = body.get("fallback_urls") or []
+        prefer_vertical = body.get("prefer_vertical", True) is not False
+        if not url:
+            raise ValueError("URL gerekli.")
+        candidates = [url]
+        if isinstance(fallback_urls, list):
+            for fu in fallback_urls:
+                s = str(fu or "").strip()
+                if s and s not in candidates:
+                    candidates.append(s)
+        if fallback_url and fallback_url not in candidates:
+            candidates.append(fallback_url)
+
+        best_fallback: dict[str, Any] | None = None
+        for cand in candidates:
+            try:
+                info = media_utils.fetch_cover_candidate(cand, timeout=6.5)
+                if not prefer_vertical or info["orientation"] == "vertical":
+                    local_url = media_utils.save_cover_bytes(info["raw"], info["ext"])
+                    self.send_json({"cover_url": local_url, "cached": True, "width": info["width"], "height": info["height"], "orientation": info["orientation"]})
+                    return
+                if best_fallback is None or (info["width"] * info["height"]) > (best_fallback["width"] * best_fallback["height"]):
+                    best_fallback = info
+            except Exception:
+                continue
+
+        if best_fallback is not None:
+            local_url = media_utils.save_cover_bytes(best_fallback["raw"], best_fallback["ext"])
+            self.send_json({"cover_url": local_url, "cached": True, "width": best_fallback["width"], "height": best_fallback["height"], "orientation": best_fallback["orientation"]})
+            return
+
+        self.send_json({"cover_url": fallback_url or url, "cached": False, "orientation": "unknown"})
+
+    def handle_image_proxy(self, target_url: str) -> None:
+        if not target_url:
+            raise ValueError("URL gerekli.")
+        try:
+            raw, ctype = media_utils.fetch_url_bytes(target_url, timeout=8.0)
+            if not ctype.lower().startswith("image/"):
+                ctype = "image/jpeg"
+            self.send_bytes(raw, ctype, status=200, cache_max_age=86400)
+        except Exception as exc:
+            self.send_json({"error": f"Görsel alınamadı: {exc}"}, status=502)
+
+    def handle_online_search(self, category: str, query: str) -> None:
+        if category not in config.VALID_CATEGORIES:
+            raise ValueError("Geçersiz kategori.")
+        if not query:
+            self.send_json({"results": []})
+            return
+        try:
+            self.send_json({"results": search.search_online_media(category, query), "online": True})
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self.send_json({"results": [], "online": False, "error": f"İnternet araması yapılamadı: {exc}"}, status=200)
+
+    def handle_seed_sample(self) -> None:
+        ts = db.now_iso()
+        added = 0
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                for item in config.get_sample_entries():
+                    clean = db.sanitize_entry_payload(item, partial=False)
+                    conn.execute(
+                        """
+                        INSERT INTO entries (
+                            title, category, status, start_date, end_date,
+                            progress_current, progress_total, progress_unit,
+                            rating, platform_meta, notes, cover_url, favorite,
+                            created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clean["title"], clean["category"], clean["status"],
+                            clean["start_date"], clean["end_date"],
+                            clean["progress_current"], clean["progress_total"], clean["progress_unit"],
+                            clean["rating"], clean["platform_meta"], clean["notes"],
+                            clean["cover_url"], clean["favorite"], ts, ts,
+                        ),
+                    )
+                    added += 1
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "added": added})
+
+    def handle_open_external(self, body: dict[str, Any]) -> None:
+        url = str(body.get("url") or "").strip()
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Sadece geçerli http/https adresleri açılabilir.")
+        webbrowser.open(url, new=2)
+        self.send_json({"ok": True, "url": url})
+
+    def handle_launch_widget(self) -> None:
+        widget_script = config.BASE_DIR / "widget.py"
+        if not widget_script.is_file():
+            raise ValueError("widget.py bulunamadı.")
+        exe = sys.executable
+        if os.name == "nt":
+            pythonw = Path(exe).with_name("pythonw.exe")
+            if pythonw.is_file():
+                exe = str(pythonw)
+        subprocess.Popen([exe, str(widget_script)], cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.send_json({"ok": True, "message": "Masaüstü widget başlatılıyor..."})
+
+    def handle_serve_file(self, folder: Path, filename: str, default_ctype: str) -> None:
+        if not filename or ".." in filename or "/" in filename or "\\" in filename:
+            raise FileNotFoundError()
+        target = folder / filename
+        if not target.is_file():
+            raise FileNotFoundError()
+        ctype, _ = mimetypes.guess_type(str(target))
+        self.send_bytes(target.read_bytes(), ctype or default_ctype, cache_max_age=604800)
+
+    def handle_static(self, req_path: str) -> None:
+        if req_path in ("/", ""):
+            rel = "index.html"
+        elif req_path in ("/widget", "/widget/"):
+            rel = "widget.html"
+        else:
+            rel = req_path.lstrip("/")
+        if ".." in rel:
+            raise FileNotFoundError()
+        target = (config.STATIC_DIR / rel).resolve()
+        if not str(target).startswith(str(config.STATIC_DIR.resolve())) or not target.is_file():
+            raise FileNotFoundError()
+        ctype, _ = mimetypes.guess_type(str(target))
+        if target.suffix == ".js":
+            ctype = "application/javascript; charset=utf-8"
+        elif target.suffix == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif target.suffix == ".html":
+            ctype = "text/html; charset=utf-8"
+        elif target.suffix == ".svg":
+            ctype = "image/svg+xml"
+        self.send_bytes(target.read_bytes(), ctype or "application/octet-stream")
