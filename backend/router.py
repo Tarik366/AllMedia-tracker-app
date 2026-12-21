@@ -120,7 +120,9 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/covers/audit":
                 self.send_json({"ok": True, **search.audit_library_covers()})
             elif path == "/api/sync/mal/status":
-                self.send_json(mal_sync.get_mal_status())
+                httpd = SERVER_REF.get("httpd")
+                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
+                self.send_json(mal_sync.get_mal_status(server_port=cur_port))
             elif path == "/api/sync/mal/oauth/callback":
                 self.handle_mal_oauth_callback(qs)
             elif path == "/api/gifs":
@@ -225,9 +227,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, **search.fill_missing_release_dates(limit=limit)})
             elif path == "/api/sync/mal/username":
                 self.handle_mal_sync_username(self.read_json_body())
+            elif path == "/api/sync/mal/test":
+                body = self.read_json_body()
+                self.send_json(mal_sync.test_mal_api_connection(client_id_override=str(body.get("client_id") or "")))
             elif path == "/api/sync/mal/oauth/start":
                 body = self.read_json_body()
-                res = mal_sync.start_mal_oauth(redirect_uri=str(body.get("redirect_uri") or ""))
+                httpd = SERVER_REF.get("httpd")
+                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
+                res = mal_sync.start_mal_oauth(redirect_uri=str(body.get("redirect_uri") or ""), server_port=cur_port)
                 if body.get("open_browser", True):
                     try:
                         import webbrowser
@@ -237,7 +244,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, **res})
             elif path == "/api/sync/mal/oauth/disconnect":
                 mal_sync.disconnect_mal_oauth()
-                self.send_json({"ok": True, "status": mal_sync.get_mal_status()})
+                httpd = SERVER_REF.get("httpd")
+                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
+                self.send_json({"ok": True, "status": mal_sync.get_mal_status(server_port=cur_port)})
             elif path == "/api/sync/mal/push":
                 body = self.read_json_body()
                 raw_eid = body.get("entry_id")
@@ -300,7 +309,9 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/settings/mal-api":
                 body = self.read_json_body()
                 saved = mal_sync.save_mal_api_settings(body.get("settings", body))
-                self.send_json({"ok": True, "api": mal_sync.mask_mal_api_settings_for_ui(saved)})
+                httpd = SERVER_REF.get("httpd")
+                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
+                self.send_json({"ok": True, "api": mal_sync.mask_mal_api_settings_for_ui(saved, server_port=cur_port)})
             elif path.startswith("/api/gifs/"):
                 self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=False)
             elif path.startswith("/api/calendar/events/"):

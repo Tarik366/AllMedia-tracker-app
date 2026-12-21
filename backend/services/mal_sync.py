@@ -25,6 +25,7 @@ MAL_TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
 DEFAULT_MAL_API_SETTINGS: dict[str, Any] = {
     "client_id": "",
     "client_secret": "",
+    "redirect_uri": "",
     "access_token": "",
     "refresh_token": "",
     "token_expires_at": 0,
@@ -91,13 +92,25 @@ def sanitize_mal_api_settings(raw: Any, existing: dict[str, Any] | None = None) 
 
     if "client_id" in raw:
         cid = str(raw.get("client_id") or "").strip()[:128]
-        # Ignore masked placeholder if frontend didn't modify it
         if not cid.startswith("••••"):
             base["client_id"] = cid
     if "client_secret" in raw:
         cs = str(raw.get("client_secret") or "").strip()[:200]
         if not cs.startswith("••••"):
             base["client_secret"] = cs
+    if "redirect_uri" in raw:
+        ruri = str(raw.get("redirect_uri") or "").strip()[:300]
+        base["redirect_uri"] = ruri
+    if raw.get("clear_credentials"):
+        base["client_id"] = ""
+        base["client_secret"] = ""
+        base["access_token"] = ""
+        base["refresh_token"] = ""
+        base["token_expires_at"] = 0
+        base["oauth_username"] = ""
+        base["two_way_push_on_edit"] = False
+    if raw.get("clear_client_secret"):
+        base["client_secret"] = ""
     if "access_token" in raw:
         base["access_token"] = str(raw.get("access_token") or "").strip()[:2500]
     if "refresh_token" in raw:
@@ -160,9 +173,12 @@ def save_mal_api_settings(patch: dict[str, Any]) -> dict[str, Any]:
             conn.close()
 
 
-def mask_mal_api_settings_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
+def mask_mal_api_settings_for_ui(cfg: dict[str, Any], server_port: int | None = None) -> dict[str, Any]:
     cid = str(cfg.get("client_id") or "")
     has_secret = bool(cfg.get("client_secret"))
+    port = int(server_port or config.DEFAULT_PORT)
+    default_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
+    saved_cb = str(cfg.get("redirect_uri") or "").strip()
     return {
         "has_client_id": bool(cid),
         "client_id_preview": (f"••••{cid[-4:]}" if len(cid) > 6 else ("••••" if cid else "")),
@@ -172,7 +188,87 @@ def mask_mal_api_settings_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
         "auto_sync_on_start": bool(cfg.get("auto_sync_on_start")),
         "include_synopsis": bool(cfg.get("include_synopsis", True)),
         "two_way_push_on_edit": bool(cfg.get("two_way_push_on_edit")),
-        "redirect_uri": f"http://{config.DEFAULT_HOST}:{config.DEFAULT_PORT}/api/sync/mal/oauth/callback",
+        "redirect_uri": saved_cb or default_cb,
+        "default_redirect_uri": default_cb,
+    }
+
+
+def _extract_mal_http_error(exc: urllib.error.HTTPError) -> str:
+    """MAL API HTTP hata yanıtındaki gerçek error/message detayını çıkarır."""
+    try:
+        raw = exc.read(4096).decode("utf-8", errors="replace").strip()
+    except Exception:
+        return f"HTTP {exc.code}"
+    if not raw:
+        return f"HTTP {exc.code}"
+    try:
+        j = json.loads(raw)
+        err = str(j.get("error") or "").strip()
+        msg = str(j.get("message") or "").strip()
+        parts = [p for p in (err, msg) if p]
+        if parts:
+            return f"HTTP {exc.code} ({' - '.join(parts)})"
+    except Exception:
+        pass
+    return f"HTTP {exc.code}: {raw[:180]}"
+
+
+def test_mal_api_connection(client_id_override: str = "") -> dict[str, Any]:
+    """Client ID ve varsa OAuth2 token'ının gerçek MAL API v2 ile çalıştığını doğrular."""
+    cfg = load_mal_api_settings()
+    cid = (client_id_override or str(cfg.get("client_id") or "")).strip()
+    token = _get_valid_oauth_access_token(cfg)
+    if not cid and not token:
+        raise ValueError("Test etmek için önce bir MAL Client ID gir.")
+
+    # 1. Verify Client ID against public MAL API v2 endpoint (/v2/anime/1)
+    client_id_ok = False
+    if cid:
+        try:
+            probe = _mal_http_json(
+                f"{MAL_API_BASE}/anime/1?fields=id,title",
+                headers={"X-MAL-CLIENT-ID": cid},
+                timeout=8.0,
+            )
+            client_id_ok = bool(probe.get("id"))
+        except urllib.error.HTTPError as exc:
+            detail = _extract_mal_http_error(exc)
+            raise ValueError(f"MAL Client ID reddedildi: {detail}. Lütfen MAL API Konsolundaki Client ID'yi kontrol et.") from exc
+        except Exception as exc:
+            raise ValueError(f"MyAnimeList sunucusuna ulaşılamadı: {exc}") from exc
+
+    # 2. If OAuth2 connected, verify @me token too
+    oauth_ok = False
+    oauth_user = str(cfg.get("oauth_username") or "")
+    if token:
+        try:
+            hdrs = {"Authorization": f"Bearer {token}"}
+            if cid:
+                hdrs["X-MAL-CLIENT-ID"] = cid
+            me = _mal_http_json(f"{MAL_API_BASE}/users/@me", headers=hdrs, timeout=8.0)
+            oauth_ok = bool(me.get("name"))
+            if me.get("name"):
+                oauth_user = str(me["name"]).strip()
+        except urllib.error.HTTPError as exc:
+            detail = _extract_mal_http_error(exc)
+            return {
+                "ok": True,
+                "client_id_ok": client_id_ok,
+                "oauth_ok": False,
+                "oauth_error": detail,
+                "message": f"Client ID geçerli ✓ ancak OAuth2 oturumu geçersiz ({detail}). OAuth2 bağlantısını yenileyebilirsin.",
+            }
+
+    if oauth_ok:
+        msg = f"✅ Bağlantı başarılı! Resmi MAL API v2 + OAuth2 (@{oauth_user}) aktif."
+    else:
+        msg = "✅ Client ID geçerli! Resmi MAL API v2 bağlantısı çalışıyor."
+    return {
+        "ok": True,
+        "client_id_ok": client_id_ok,
+        "oauth_ok": oauth_ok,
+        "oauth_username": oauth_user,
+        "message": msg,
     }
 
 
@@ -199,13 +295,15 @@ def _mal_http_json(
         return json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace"))
 
 
-def start_mal_oauth(redirect_uri: str = "") -> dict[str, Any]:
+def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> dict[str, Any]:
     cfg = load_mal_api_settings()
     client_id = str(cfg.get("client_id") or "").strip()
     if not client_id:
         raise ValueError("Önce MAL Client ID (API Key) girip kaydetmelisin.")
 
-    cb_uri = redirect_uri.strip() or f"http://{config.DEFAULT_HOST}:{config.DEFAULT_PORT}/api/sync/mal/oauth/callback"
+    port = int(server_port or config.DEFAULT_PORT)
+    default_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
+    cb_uri = redirect_uri.strip() or str(cfg.get("redirect_uri") or "").strip() or default_cb
     state = secrets.token_urlsafe(24)
     # MAL OAuth2 PKCE specifically uses code_challenge_method=plain (43..128 chars)
     verifier = secrets.token_urlsafe(64)[:80]
@@ -427,6 +525,8 @@ def fetch_mal_api_v2_list(
     headers: dict[str, str] = {}
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
+        if client_id:
+            headers["X-MAL-CLIENT-ID"] = client_id
         target_user = "@me"
     elif client_id:
         headers["X-MAL-CLIENT-ID"] = client_id
@@ -438,15 +538,21 @@ def fetch_mal_api_v2_list(
         raise ValueError("MAL API v2 için Client ID veya OAuth2 bağlantısı gereklidir.")
 
     list_slug = "animelist" if media_type == "anime" else "mangalist"
+    # Official MAL API v2 uses plain `list_status` (NOT brace subfields like list_status{...} which return HTTP 400!)
     if media_type == "anime":
-        fields = "list_status{status,score,num_episodes_watched,start_date,finish_date,comments},num_episodes,main_picture,start_date,studios"
+        rich_fields = "list_status,num_episodes,main_picture,start_date,studios"
+        min_fields = "list_status,num_episodes,main_picture"
     else:
-        fields = "list_status{status,score,num_chapters_read,start_date,finish_date,comments},num_chapters,main_picture,start_date,authors{first_name,last_name}"
+        rich_fields = "list_status,num_chapters,main_picture,start_date,authors{first_name,last_name}"
+        min_fields = "list_status,num_chapters,main_picture"
     if include_synopsis:
-        fields += ",synopsis"
+        rich_fields += ",synopsis"
 
-    qs = urllib.parse.urlencode({"fields": fields, "limit": "1000", "nsfw": "true"})
-    next_url: str | None = f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs}"
+    qs_rich = urllib.parse.urlencode({"fields": rich_fields, "limit": "1000", "nsfw": "true"})
+    qs_min = urllib.parse.urlencode({"fields": min_fields, "limit": "1000"})
+    next_url: str | None = f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs_rich}"
+    fallback_min_url = f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs_min}"
+    used_min_fallback = False
     items: list[dict[str, Any]] = []
 
     for page_idx in range(10):
@@ -455,14 +561,24 @@ def fetch_mal_api_v2_list(
         try:
             payload = _mal_http_json(next_url, headers=headers, timeout=12.0)
         except urllib.error.HTTPError as exc:
-            if exc.code == 401:
-                raise ValueError("MAL API kimlik doğrulaması başarısız (Client ID geçersiz veya OAuth2 süresi dolmuş).") from exc
-            if exc.code in (403, 404):
-                raise ValueError(
-                    f"MAL API v2 üzerinden {media_type} listesine erişilemedi (kullanıcı bulunamadı veya liste Gizli/Private). "
-                    "Gizli listeler için OAuth2 ile hesabını bağlayabilir veya .xml.gz yükleyebilirsin."
-                ) from exc
-            raise ValueError(f"MAL API v2 hatası (HTTP {exc.code}).") from exc
+            # If first page failed with 400 on extended fields/nsfw, retry cleanly with guaranteed minimal fields
+            if exc.code == 400 and page_idx == 0 and not used_min_fallback:
+                used_min_fallback = True
+                try:
+                    payload = _mal_http_json(fallback_min_url, headers=headers, timeout=12.0)
+                except urllib.error.HTTPError as exc2:
+                    detail2 = _extract_mal_http_error(exc2)
+                    raise ValueError(f"MAL API v2 {media_type} listesi çekilemedi: {detail2}") from exc2
+            else:
+                detail = _extract_mal_http_error(exc)
+                if exc.code == 401:
+                    raise ValueError(f"MAL API kimlik doğrulaması başarısız ({detail}) — Client ID geçersiz veya OAuth2 süresi dolmuş.") from exc
+                if exc.code in (403, 404):
+                    raise ValueError(
+                        f"MAL API v2 üzerinden {media_type} listesine erişilemedi ({detail}). "
+                        "Liste Gizli (Private) ise OAuth2 ile hesabını bağlayabilir veya .xml.gz yükleyebilirsin."
+                    ) from exc
+                raise ValueError(f"MAL API v2 hatası ({detail}).") from exc
 
         for row in (payload.get("data") or []):
             if not isinstance(row, dict):
@@ -516,18 +632,22 @@ def push_entry_to_mal(entry: dict[str, Any], access_token: str = "") -> dict[str
     media_type, mal_id = parts[1], parts[2]
     form = build_mal_push_form(entry, media_type)
     url = f"{MAL_API_BASE}/{media_type}/{mal_id}/my_list_status"
+    cfg = load_mal_api_settings()
+    hdrs = {"Authorization": f"Bearer {token}"}
+    if cfg.get("client_id"):
+        hdrs["X-MAL-CLIENT-ID"] = str(cfg["client_id"])
     try:
         res = _mal_http_json(
             url,
-            method="PUT",
-            headers={"Authorization": f"Bearer {token}"},
+            method="PATCH",
+            headers=hdrs,
             form_data=form,
             timeout=10.0,
         )
         return {"pushed": True, "mal_id": mal_id, "media_type": media_type, "response": res}
     except urllib.error.HTTPError as exc:
-        err_txt = exc.read(1024).decode("utf-8", errors="replace")
-        raise ValueError(f"MAL'a gönderilemedi (HTTP {exc.code}): {err_txt[:180]}") from exc
+        detail = _extract_mal_http_error(exc)
+        raise ValueError(f"MAL'a gönderilemedi ({detail})") from exc
 
 
 def push_linked_entries_to_mal(entry_id: int | None = None, limit: int = 50) -> dict[str, Any]:
@@ -985,7 +1105,7 @@ def save_mal_sync_meta(username: str = "", source: str = "") -> None:
             conn.close()
 
 
-def get_mal_status() -> dict[str, Any]:
+def get_mal_status(server_port: int | None = None) -> dict[str, Any]:
     with db.DB_LOCK:
         conn = db.get_db()
         try:
@@ -998,7 +1118,7 @@ def get_mal_status() -> dict[str, Any]:
             ).fetchone()[0]
         finally:
             conn.close()
-    masked = mask_mal_api_settings_for_ui(api_cfg)
+    masked = mask_mal_api_settings_for_ui(api_cfg, server_port=server_port)
     return {
         "username": meta.get("username") or masked["oauth_username"],
         "last_sync": meta.get("last_sync", ""),

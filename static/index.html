@@ -609,8 +609,10 @@
             <p class="panel-sub" style="margin-bottom:8px">Sadece <strong>Client ID</strong> girersen resmi MAL API v2 ile kapak, çıkış tarihi, stüdyo ve özetler anında çekilir. İstersen <strong>OAuth2</strong> ile hesabını bağlayıp gizli listeleri okuyabilir ve değişikliklerini MAL'a geri gönderebilirsin (tüm anahtarlar yedeklerde gizlenir).</p>
             <div class="mal-api-inputs">
               <input type="password" id="malApiClientId" class="text-input text-sm grow" placeholder="MAL Client ID (API Key)..." autocomplete="off" />
-              <input type="password" id="malApiClientSecret" class="text-input text-sm grow" placeholder="Client Secret (Opsiyonel)..." autocomplete="off" />
+              <input type="password" id="malApiClientSecret" class="text-input text-sm grow" placeholder="Client Secret (Opsiyonel — 'Other' app ise boş bırak)..." autocomplete="off" />
               <button type="button" class="btn-primary btn-sm" id="btnSaveMalApi">💾 Kaydet</button>
+              <button type="button" class="btn-secondary btn-sm" id="btnTestMalApi" title="Client ID ve OAuth2 bağlantısını MAL sunucusunda test et">🧪 Test Et</button>
+              <button type="button" class="btn-ghost btn-sm" id="btnClearMalApi" title="Kayıtlı MAL API anahtarlarını temizle" style="display:none">🗑️ Temizle</button>
               <button type="button" class="btn-ghost btn-sm" id="btnOpenMalApiConsole">MAL API Konsolu ↗</button>
             </div>
             <div class="mal-api-opts">
@@ -621,7 +623,7 @@
             <div class="mal-oauth-bar">
               <div class="mal-oauth-redirect">
                 <span>Redirect URI:</span>
-                <code id="malRedirectUriCode">http://127.0.0.1:47821/api/sync/mal/oauth/callback</code>
+                <input type="text" id="malRedirectUriInput" class="text-input text-sm" style="min-width:300px;max-width:380px;font-family:monospace;font-size:11px" value="http://127.0.0.1:47821/api/sync/mal/oauth/callback" title="MAL API Konsolundaki 'App Redirect URL' ile birebir aynı olmalıdır" />
                 <button type="button" class="btn-ghost btn-xs" id="btnCopyMalRedirect" title="Redirect URI kopyala">📋</button>
               </div>
               <div class="mal-oauth-actions">

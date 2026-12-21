@@ -94,8 +94,12 @@ async function loadMalSyncStatus() {
       $("#malApiTwoWay").checked = Boolean(apiCfg.two_way_push_on_edit);
       $("#malApiTwoWay").disabled = !apiCfg.oauth_connected;
     }
-    if ($("#malRedirectUriCode") && apiCfg.redirect_uri) {
-      $("#malRedirectUriCode").textContent = apiCfg.redirect_uri;
+    if ($("#malRedirectUriInput")) {
+      const dynamicDefault = `${window.location.origin}/api/sync/mal/oauth/callback`;
+      $("#malRedirectUriInput").value = apiCfg.redirect_uri || dynamicDefault;
+    }
+    if ($("#btnClearMalApi")) {
+      $("#btnClearMalApi").style.display = (apiCfg.has_client_id || apiCfg.has_client_secret || apiCfg.oauth_connected) ? "inline-flex" : "none";
     }
     if ($("#btnMalOauthConnect")) {
       $("#btnMalOauthConnect").style.display = apiCfg.oauth_connected ? "none" : "inline-flex";
@@ -120,11 +124,12 @@ async function loadMalSyncStatus() {
   }
 }
 
-async function saveMalApiSettings() {
+async function saveMalApiSettings(silent = false) {
   const payload = {
     include_synopsis: $("#malApiIncSynopsis")?.checked !== false,
     auto_sync_on_start: Boolean($("#malApiAutoStart")?.checked),
     two_way_push_on_edit: Boolean($("#malApiTwoWay")?.checked),
+    redirect_uri: ($("#malRedirectUriInput")?.value || "").trim(),
   };
   const cid = ($("#malApiClientId")?.value || "").trim();
   const csec = ($("#malApiClientSecret")?.value || "").trim();
@@ -139,22 +144,68 @@ async function saveMalApiSettings() {
     if ($("#malApiClientId")) $("#malApiClientId").value = "";
     if ($("#malApiClientSecret")) $("#malApiClientSecret").value = "";
     await loadMalSyncStatus();
-    toast("MAL API v2 ayarları kaydedildi ✓", "success");
+    if (!silent) toast("MAL API v2 ayarları kaydedildi ✓", "success");
+    return true;
+  } catch (err) {
+    toast(err.message, "error");
+    return false;
+  }
+}
+
+async function testMalApiConnection() {
+  const cidTyped = ($("#malApiClientId")?.value || "").trim();
+  const csecTyped = ($("#malApiClientSecret")?.value || "").trim();
+  if (cidTyped || csecTyped) {
+    await saveMalApiSettings(true);
+  }
+  const btn = $("#btnTestMalApi");
+  btn.disabled = true;
+  btn.textContent = "⏳ Test...";
+  try {
+    const res = await api("/api/sync/mal/test", {
+      method: "POST",
+      body: JSON.stringify({ client_id: cidTyped }),
+    });
+    showMalResult(res.message || "✅ MAL API v2 bağlantısı başarılı!", false);
+    toast("MAL API v2 testi başarılı ✓", "success");
+  } catch (err) {
+    showMalResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🧪 Test Et";
+  }
+}
+
+async function clearMalApiCredentials() {
+  if (!confirm("Kayıtlı MAL Client ID, Client Secret ve OAuth2 oturumu temizlensin mi?")) return;
+  try {
+    await api("/api/settings/mal-api", {
+      method: "PUT",
+      body: JSON.stringify({ settings: { clear_credentials: true } }),
+    });
+    if ($("#malApiClientId")) $("#malApiClientId").value = "";
+    if ($("#malApiClientSecret")) $("#malApiClientSecret").value = "";
+    await loadMalSyncStatus();
+    showMalResult("🗑️ MAL API anahtarları temizlendi (API'siz moda dönüldü).", false);
+    toast("MAL API anahtarları temizlendi.", "info");
   } catch (err) {
     toast(err.message, "error");
   }
 }
 
 async function startMalOauthFlow() {
-  // Save Client ID first if user just typed it without clicking Save
+  // Always save typed Client ID / Secret / Redirect URI before starting OAuth2
   const cid = ($("#malApiClientId")?.value || "").trim();
-  if (cid) {
-    await saveMalApiSettings();
+  const csec = ($("#malApiClientSecret")?.value || "").trim();
+  const ruri = ($("#malRedirectUriInput")?.value || "").trim();
+  if (cid || csec || ruri) {
+    await saveMalApiSettings(true);
   }
   try {
     const res = await api("/api/sync/mal/oauth/start", {
       method: "POST",
-      body: JSON.stringify({ open_browser: true }),
+      body: JSON.stringify({ open_browser: true, redirect_uri: ruri }),
     });
     showMalResult(
       "🔐 Tarayıcında MyAnimeList izin sayfası açıldı. 'Allow / İzin Ver' dedikten sonra buraya dönüp sayfayı yenileyebilir veya 5 saniye bekleyebilirsin.",
@@ -246,6 +297,12 @@ function showMalResult(text, isWarn = false) {
 
 async function handleMalUsernameSync(ev) {
   ev.preventDefault();
+  // Auto-save Client ID / Secret if user typed them right before clicking Sync!
+  const typedCid = ($("#malApiClientId")?.value || "").trim();
+  const typedSecret = ($("#malApiClientSecret")?.value || "").trim();
+  if (typedCid || typedSecret) {
+    await saveMalApiSettings(true);
+  }
   const username = $("#malUsernameInput").value.trim();
   const include_anime = $("#malIncAnime").checked;
   const include_manga = $("#malIncManga").checked;
@@ -540,7 +597,9 @@ async function shutdownServer() {
 
 
 export function bindSettingsEvents() {
-  $("#btnSaveMalApi")?.addEventListener("click", saveMalApiSettings);
+  $("#btnSaveMalApi")?.addEventListener("click", () => saveMalApiSettings(false));
+  $("#btnTestMalApi")?.addEventListener("click", testMalApiConnection);
+  $("#btnClearMalApi")?.addEventListener("click", clearMalApiCredentials);
   $("#btnOpenMalApiConsole")?.addEventListener("click", async () => {
     const url = "https://myanimelist.net/apiconfig";
     try {
@@ -550,7 +609,7 @@ export function bindSettingsEvents() {
     }
   });
   $("#btnCopyMalRedirect")?.addEventListener("click", async () => {
-    const uri = $("#malRedirectUriCode")?.textContent || "";
+    const uri = ($("#malRedirectUriInput")?.value || "").trim();
     try {
       await navigator.clipboard.writeText(uri);
       toast("Redirect URI kopyalandı 📋", "success");

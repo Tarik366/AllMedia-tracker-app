@@ -598,6 +598,176 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             mock_wb.assert_called_once_with("http://127.0.0.1:47821/")
             mock_popen.assert_not_called()
 
+    def test_14_mal_api_v2_strict_end_to_end_oauth_pull_and_patch_push(self) -> None:
+        from unittest.mock import patch
+        from backend.services import mal_sync
+
+        pushed_calls: list[dict] = []
+        valid_cid = "STRICT_MAL_CID_123456"
+        valid_token = "ACCESS_TOK_XYZ_999"
+
+        class StrictMockMalHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send_json(self, code: int, obj: dict):
+                raw = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                cid = self.headers.get("X-MAL-CLIENT-ID", "")
+                auth = self.headers.get("Authorization", "")
+                fields = (qs.get("fields", [""])[0] or "")
+
+                # Enforce real MAL API v2 rule: brace syntax on list_status{...} is INVALID (HTTP 400)!
+                if "list_status{" in fields:
+                    return self._send_json(400, {"error": "bad_request", "message": "invalid field: list_status{...}"})
+
+                if parsed.path == "/v2/anime/1":
+                    if cid != valid_cid:
+                        return self._send_json(401, {"error": "invalid_client"})
+                    return self._send_json(200, {"id": 1, "title": "Cowboy Bebop"})
+
+                if parsed.path == "/v2/users/@me":
+                    if auth != f"Bearer {valid_token}":
+                        return self._send_json(401, {"error": "invalid_token"})
+                    return self._send_json(200, {"id": 77, "name": "Tarik366"})
+
+                if parsed.path in ("/v2/users/Tarik366/animelist", "/v2/users/@me/animelist"):
+                    if parsed.path.startswith("/v2/users/@me") and auth != f"Bearer {valid_token}":
+                        return self._send_json(401, {"error": "invalid_token"})
+                    if parsed.path.startswith("/v2/users/Tarik366") and cid != valid_cid:
+                        return self._send_json(401, {"error": "invalid_client"})
+                    return self._send_json(200, {
+                        "data": [{
+                            "node": {
+                                "id": 52991,
+                                "title": "Sousou no Frieren",
+                                "main_picture": {"large": "https://cdn.myanimelist.net/images/anime/1015/138006l.jpg"},
+                                "num_episodes": 28,
+                                "start_date": "2023-09-29",
+                                "studios": [{"name": "Madhouse"}],
+                                "synopsis": "An elf mage journeys after the hero's quest.",
+                            },
+                            "list_status": {
+                                "status": "watching",
+                                "score": 9,
+                                "num_episodes_watched": 18,
+                                "start_date": "2026-01-10",
+                                "comments": "Great anime",
+                            },
+                        }],
+                        "paging": {},
+                    })
+
+                if parsed.path in ("/v2/users/Tarik366/mangalist", "/v2/users/@me/mangalist"):
+                    if parsed.path.startswith("/v2/users/@me") and auth != f"Bearer {valid_token}":
+                        return self._send_json(401, {"error": "invalid_token"})
+                    if parsed.path.startswith("/v2/users/Tarik366") and cid != valid_cid:
+                        return self._send_json(401, {"error": "invalid_client"})
+                    return self._send_json(200, {
+                        "data": [{
+                            "node": {
+                                "id": 2,
+                                "title": "Berserk",
+                                "main_picture": {"large": "https://cdn.myanimelist.net/images/manga/1/157897l.jpg"},
+                                "num_chapters": 376,
+                                "start_date": "1989-08-25",
+                                "authors": [{"node": {"first_name": "Kentaro", "last_name": "Miura"}}],
+                            },
+                            "list_status": {
+                                "status": "reading",
+                                "score": 10,
+                                "num_chapters_read": 210,
+                            },
+                        }],
+                        "paging": {},
+                    })
+                return self._send_json(404, {"error": "not_found"})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"))
+                if self.path == "/v1/oauth2/token":
+                    if body.get("client_id", [""])[0] != valid_cid or not body.get("code_verifier", [""])[0]:
+                        return self._send_json(400, {"error": "invalid_request"})
+                    return self._send_json(200, {
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                        "access_token": valid_token,
+                        "refresh_token": "REF_TOK_123",
+                    })
+                return self._send_json(404, {"error": "not_found"})
+
+            def do_PATCH(self):
+                auth = self.headers.get("Authorization", "")
+                if auth != f"Bearer {valid_token}":
+                    return self._send_json(401, {"error": "invalid_token"})
+                length = int(self.headers.get("Content-Length", "0"))
+                body = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"))
+                pushed_calls.append({"path": self.path, "body": {k: v[0] for k, v in body.items()}})
+                return self._send_json(200, {"status": body.get("status", [""])[0], "score": int(body.get("score", ["0"])[0])})
+
+        msrv = ThreadingHTTPServer(("127.0.0.1", 0), StrictMockMalHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(mal_sync, "MAL_API_BASE", f"http://127.0.0.1:{mp}/v2"), \
+                 patch.object(mal_sync, "MAL_TOKEN_URL", f"http://127.0.0.1:{mp}/v1/oauth2/token"):
+                # 1. Save Client ID & test connection
+                st, _, _ = self.req("PUT", "/api/settings/mal-api", {"settings": {"client_id": valid_cid}})
+                self.assertEqual(st, 200)
+                st, _, raw = self.req("POST", "/api/sync/mal/test", {})
+                self.assertEqual(st, 200)
+                self.assertTrue(json.loads(raw)["client_id_ok"])
+
+                # 2. Client ID pull (Anime + Manga) -> verifies strict fields=list_status works!
+                st, _, raw = self.req("POST", "/api/sync/mal/username", {
+                    "username": "Tarik366",
+                    "include_anime": True,
+                    "include_manga": True,
+                    "mode": "smart",
+                })
+                self.assertEqual(st, 200)
+                pull_res = json.loads(raw)
+                self.assertEqual(pull_res["method"], "api_v2_client_id")
+                self.assertEqual(pull_res["total"], 2)
+
+                # 3. Full OAuth2 PKCE start -> callback -> token exchange -> @me connected!
+                st, _, raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                self.assertEqual(st, 200)
+                state_tok = json.loads(raw)["state"]
+
+                st, _, cb_html = self.req("GET", f"/api/sync/mal/oauth/callback?code=AUTH_CODE_OK&state={state_tok}")
+                self.assertEqual(st, 200)
+                self.assertIn("Tarik366", cb_html.decode("utf-8"))
+
+                # 4. OAuth2 @me pull + 2-way PATCH push back to MAL
+                st, _, raw = self.req("POST", "/api/sync/mal/username", {"username": "", "include_anime": True, "include_manga": False})
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(raw)["method"], "api_v2_oauth")
+
+                st, _, raw = self.req("POST", "/api/sync/mal/push", {"limit": 10})
+                self.assertEqual(st, 200)
+                self.assertGreaterEqual(json.loads(raw)["pushed"], 2)
+                self.assertTrue(any(c["path"] == "/v2/anime/52991/my_list_status" and c["body"]["status"] == "watching" for c in pushed_calls))
+                self.assertTrue(any(c["path"] == "/v2/manga/2/my_list_status" and c["body"]["status"] == "reading" for c in pushed_calls))
+
+                # 5. Clear credentials resets cleanly
+                st, _, raw = self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+                self.assertEqual(st, 200)
+                self.assertFalse(json.loads(raw)["api"]["has_client_id"])
+                self.assertFalse(json.loads(raw)["api"]["oauth_connected"])
+        finally:
+            msrv.shutdown()
+            msrv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
