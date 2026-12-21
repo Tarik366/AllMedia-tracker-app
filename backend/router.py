@@ -1176,38 +1176,15 @@ class AppHandler(BaseHTTPRequestHandler):
     def handle_cache_cover(self, body: dict[str, Any]) -> None:
         url = str(body.get("url", "")).strip()
         fallback_url = str(body.get("fallback_url", "")).strip()
-        fallback_urls = body.get("fallback_urls") or []
+        fallback_urls = body.get("fallback_urls") if isinstance(body.get("fallback_urls"), list) else []
         prefer_vertical = body.get("prefer_vertical", True) is not False
-        if not url:
-            raise ValueError("URL gerekli.")
-        candidates = [url]
-        if isinstance(fallback_urls, list):
-            for fu in fallback_urls:
-                s = str(fu or "").strip()
-                if s and s not in candidates:
-                    candidates.append(s)
-        if fallback_url and fallback_url not in candidates:
-            candidates.append(fallback_url)
-
-        best_fallback: dict[str, Any] | None = None
-        for cand in candidates:
-            try:
-                info = media_utils.fetch_cover_candidate(cand, timeout=6.5)
-                if not prefer_vertical or info["orientation"] == "vertical":
-                    local_url = media_utils.save_cover_bytes(info["raw"], info["ext"])
-                    self.send_json({"cover_url": local_url, "cached": True, "width": info["width"], "height": info["height"], "orientation": info["orientation"]})
-                    return
-                if best_fallback is None or (info["width"] * info["height"]) > (best_fallback["width"] * best_fallback["height"]):
-                    best_fallback = info
-            except Exception:
-                continue
-
-        if best_fallback is not None:
-            local_url = media_utils.save_cover_bytes(best_fallback["raw"], best_fallback["ext"])
-            self.send_json({"cover_url": local_url, "cached": True, "width": best_fallback["width"], "height": best_fallback["height"], "orientation": best_fallback["orientation"]})
-            return
-
-        self.send_json({"cover_url": fallback_url or url, "cached": False, "orientation": "unknown"})
+        res = media_utils.cache_remote_cover_detailed(
+            url,
+            fallback_url=fallback_url,
+            fallback_urls=fallback_urls,
+            prefer_vertical=prefer_vertical,
+        )
+        self.send_json(res)
 
     def handle_image_proxy(self, target_url: str) -> None:
         if not target_url:

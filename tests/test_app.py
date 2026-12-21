@@ -768,6 +768,246 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             msrv.shutdown()
             msrv.server_close()
 
+    def test_15_vertical_cover_upgrade_and_mal_fill_covers_end_to_end(self) -> None:
+        from unittest.mock import patch
+        from backend.services import mal_sync, search as search_svc
+
+        vert_png = make_png(600, 900)
+        horiz_jpg = make_jpeg(460, 215)
+
+        class MockImgHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/vert.png":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(vert_png)))
+                    self.end_headers()
+                    self.wfile.write(vert_png)
+                elif self.path == "/horiz.jpg":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(horiz_jpg)))
+                    self.end_headers()
+                    self.wfile.write(horiz_jpg)
+                elif self.path == "/jikan/anime/999":
+                    body = json.dumps({
+                        "data": {"images": {"jpg": {"large_image_url": f"http://127.0.0.1:{self.server.server_address[1]}/vert.png"}}}
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        msrv = ThreadingHTTPServer(("127.0.0.1", 0), MockImgHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            # Create an entry with a horizontal local cover
+            h_file = config.COVERS_DIR / "upg_horiz_test.jpg"
+            h_file.write_bytes(horiz_jpg)
+            st, _, raw = self.req("POST", "/api/entries", {
+                "title": "Upgrade Target Game",
+                "category": "game",
+                "cover_url": "/api/covers/upg_horiz_test.jpg",
+            })
+            self.assertEqual(st, 201)
+            upg_id = json.loads(raw)["entry"]["id"]
+
+            # Mock alternative covers returning vertical PNG -> verify real upgrade succeeds!
+            fake_alts = [{"url": f"http://127.0.0.1:{mp}/vert.png", "source": "Steam 2x", "orientation": "vertical", "label": "Steam"}]
+            with patch.object(search_svc, "fetch_alternative_covers", return_value=fake_alts):
+                st, _, raw = self.req("POST", "/api/covers/upgrade-vertical", {"limit": 10})
+                self.assertEqual(st, 200)
+                res = json.loads(raw)
+                self.assertGreaterEqual(res["upgraded"], 1)
+                self.assertTrue(any(it["id"] == upg_id and it["height"] == 900 for it in res["items"]))
+
+            # Verify upgraded entry now has a local vertical cover
+            st, _, raw = self.req("GET", f"/api/entries/{upg_id}")
+            self.assertEqual(st, 200)
+            new_cover = json.loads(raw)["entry"]["cover_url"]
+            self.assertTrue(new_cover.startswith("/api/covers/"))
+            self.assertNotEqual(new_cover, "/api/covers/upg_horiz_test.jpg")
+
+            # Test fill_mal_covers caches vertically via cache_remote_cover_detailed
+            st, _, raw = self.req("POST", "/api/entries", {
+                "title": "MAL Missing Cover Test",
+                "category": "anime",
+                "cover_url": "",
+                "external_id": "mal:anime:999",
+            })
+            self.assertEqual(st, 201)
+            mal_eid = json.loads(raw)["entry"]["id"]
+
+            real_fetch = media_utils.fetch_url_bytes
+            def _redirect_jikan(url: str, timeout: float = 8.0):
+                if "api.jikan.moe/v4/anime/999" in url:
+                    return real_fetch(f"http://127.0.0.1:{mp}/jikan/anime/999", timeout=timeout)
+                return real_fetch(url, timeout=timeout)
+
+            with patch.object(media_utils, "fetch_url_bytes", side_effect=_redirect_jikan):
+                st, _, raw = self.req("POST", "/api/sync/mal/fill-covers", {"limit": 5})
+                self.assertEqual(st, 200)
+                self.assertGreaterEqual(json.loads(raw)["filled"], 1)
+
+            st, _, raw = self.req("GET", f"/api/entries/{mal_eid}")
+            self.assertTrue(json.loads(raw)["entry"]["cover_url"].startswith("/api/covers/"))
+        finally:
+            msrv.shutdown()
+            msrv.server_close()
+
+    def test_16_legacy_v1_database_migration_and_backup_key_preservation(self) -> None:
+        import sqlite3
+
+        # 1. Build a minimal v1 database missing all newer columns and verify safe migration
+        leg_dir = Path(tempfile.mkdtemp(prefix="medya_legacy_"))
+        leg_db = leg_dir / "legacy.db"
+        conn = sqlite3.connect(str(leg_db))
+        conn.executescript("""
+            CREATE TABLE entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'in_progress',
+                start_date TEXT DEFAULT '',
+                end_date TEXT DEFAULT '',
+                progress_current REAL DEFAULT 0,
+                progress_total REAL DEFAULT 0,
+                progress_unit TEXT DEFAULT '',
+                rating REAL DEFAULT 0,
+                platform_meta TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                cover_url TEXT DEFAULT '',
+                favorite INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO entries (title, category, status, rating, created_at, updated_at)
+            VALUES ('Legacy Elden Ring', 'game', 'completed', 9.5, '2025-01-01 00:00:00', '2025-01-01 00:00:00');
+            CREATE TABLE episodes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_id INTEGER NOT NULL,
+                season INTEGER NOT NULL DEFAULT 1,
+                episode_number INTEGER NOT NULL,
+                title TEXT DEFAULT '',
+                rating REAL DEFAULT 0,
+                watched INTEGER DEFAULT 0,
+                note TEXT DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE calendar_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'game',
+                event_date TEXT NOT NULL,
+                event_type TEXT NOT NULL DEFAULT 'release',
+                notes TEXT DEFAULT '',
+                linked_entry_id INTEGER DEFAULT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+        """)
+        conn.commit()
+        conn.close()
+
+        saved_db_path = config.DB_PATH
+        try:
+            config.DB_PATH = leg_db
+            db.init_db()
+            c2 = db.get_db()
+            try:
+                cols_e = {r[1] for r in c2.execute("PRAGMA table_info(entries)").fetchall()}
+                for col in ("external_id", "source_url", "tags", "priority", "synopsis", "release_date"):
+                    self.assertIn(col, cols_e, f"Migration missing entries.{col}")
+                cols_cal = {r[1] for r in c2.execute("PRAGMA table_info(calendar_events)").fetchall()}
+                for col in ("priority", "cover_url"):
+                    self.assertIn(col, cols_cal, f"Migration missing calendar_events.{col}")
+                cols_ep = {r[1] for r in c2.execute("PRAGMA table_info(episodes)").fetchall()}
+                for col in ("air_date", "runtime", "is_filler", "is_recap"):
+                    self.assertIn(col, cols_ep, f"Migration missing episodes.{col}")
+                # Legacy user row preserved intact!
+                row = c2.execute("SELECT * FROM entries WHERE title = 'Legacy Elden Ring'").fetchone()
+                self.assertIsNotNone(row)
+                self.assertEqual(db.row_to_dict(row)["priority"], "medium")
+            finally:
+                c2.close()
+        finally:
+            config.DB_PATH = saved_db_path
+            shutil.rmtree(leg_dir, ignore_errors=True)
+
+        # 2. Exporting (redacts keys) and re-importing (merge) must NOT wipe locally saved TMDB/SteamGridDB keys!
+        self.req("PUT", "/api/settings/episodes", {"settings": {"tmdb_api_key": "keep_my_tmdb", "tmdb_language": "tr-TR"}})
+        self.req("PUT", "/api/settings/covers", {"settings": {"steamgriddb_api_key": "keep_my_sgdb"}})
+        _, _, exp_raw = self.req("GET", "/api/export")
+        exp = json.loads(exp_raw)
+        self.assertEqual(exp["settings"]["episode_settings"]["tmdb_api_key"], "")
+        self.assertEqual(exp["settings"]["cover_settings"]["steamgriddb_api_key"], "")
+
+        st, _, _ = self.req("POST", "/api/import", {"mode": "merge", "data": exp})
+        self.assertEqual(st, 200)
+        _, _, ep_raw = self.req("GET", "/api/settings/episodes")
+        _, _, cv_raw = self.req("GET", "/api/settings/covers")
+        self.assertEqual(json.loads(ep_raw)["settings"]["tmdb_api_key"], "keep_my_tmdb")
+        self.assertEqual(json.loads(cv_raw)["settings"]["steamgriddb_api_key"], "keep_my_sgdb")
+
+    def test_17_html_js_dom_contract_es_imports_and_bat_crlf(self) -> None:
+        import re
+
+        # 1. Verify every #id queried in static/js/*.js exists in index.html (or is dynamically generated)
+        index_html = (config.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        index_ids = set(re.findall(r'\bid="([^"]+)"', index_html))
+        js_files = sorted((config.STATIC_DIR / "js").glob("*.js"))
+        dyn_ids: set[str] = set()
+        for jf in js_files:
+            dyn_ids.update(re.findall(r'\bid="([^"${}]+)"', jf.read_text(encoding="utf-8")))
+        for jf in js_files:
+            txt = jf.read_text(encoding="utf-8")
+            for m in re.finditer(r'\$\$\(\s*["\']#([A-Za-z0-9_-]+)|\$\(\s*["\']#([A-Za-z0-9_-]+)', txt):
+                ident = m.group(1) or m.group(2)
+                self.assertTrue(ident in index_ids or ident in dyn_ids, f"{jf.name} references missing DOM id #{ident}")
+
+        # 2. Verify widget.html vs widget.js DOM IDs
+        widget_html = (config.STATIC_DIR / "widget.html").read_text(encoding="utf-8")
+        widget_ids = set(re.findall(r'\bid="([^"]+)"', widget_html))
+        w_txt = (config.STATIC_DIR / "widget.js").read_text(encoding="utf-8")
+        w_dyn = set(re.findall(r'\bid="([^"${}]+)"', w_txt))
+        for m in re.finditer(r'\$\$\(\s*["\']#([A-Za-z0-9_-]+)|\$\(\s*["\']#([A-Za-z0-9_-]+)', w_txt):
+            ident = m.group(1) or m.group(2)
+            self.assertTrue(ident in widget_ids or ident in w_dyn, f"widget.js references missing DOM id #{ident}")
+
+        # 3. Verify all ES module imports match actual exports
+        exports_map: dict[str, set[str]] = {}
+        for jf in js_files:
+            txt = jf.read_text(encoding="utf-8")
+            exps = set(re.findall(r'export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+)', txt))
+            for m in re.finditer(r'export\s*\{([^}]+)\}', txt, flags=re.S):
+                for tok in m.group(1).split(","):
+                    tok = tok.strip()
+                    if tok:
+                        exps.add(tok.split(" as ")[-1].strip())
+            exports_map[jf.name] = exps
+        for jf in js_files:
+            txt = jf.read_text(encoding="utf-8")
+            for m in re.finditer(r'import\s*\{([^}]+)\}\s*from\s*["\']\./([^"\']+)["\']', txt, flags=re.S):
+                target = m.group(2)
+                for tok in m.group(1).split(","):
+                    tok = tok.strip()
+                    if tok:
+                        sym = tok.split(" as ")[0].strip()
+                        self.assertIn(sym, exports_map.get(target, set()), f"{jf.name} imports missing '{sym}' from {target}")
+
+        # 4. Verify all Windows .bat launchers use proper CRLF line endings
+        for bat in config.BASE_DIR.glob("*.bat"):
+            raw = bat.read_bytes()
+            self.assertIn(b"\r\n", raw, f"{bat.name} must use Windows CRLF line endings")
+
 
 if __name__ == "__main__":
     unittest.main()

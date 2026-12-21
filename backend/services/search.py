@@ -1660,6 +1660,7 @@ def audit_library_covers() -> dict[str, Any]:
     vertical = 0
     horizontal = 0
     missing = 0
+    remote = 0
     upgradeable: list[dict[str, Any]] = []
 
     for r in rows:
@@ -1673,16 +1674,18 @@ def audit_library_covers() -> dict[str, Any]:
             missing += 1
             upgradeable.append({"id": r["id"], "title": r["title"], "category": r["category"], "reason": "missing"})
         else:
-            # remote or unknown: count as non-missing unless empty
             if not (r["cover_url"] or "").strip():
                 missing += 1
                 upgradeable.append({"id": r["id"], "title": r["title"], "category": r["category"], "reason": "missing"})
+            else:
+                remote += 1
 
     return {
         "total": len(rows),
         "vertical": vertical,
         "horizontal": horizontal,
         "missing": missing,
+        "remote": remote,
         "upgradeable_count": len(upgradeable),
         "upgradeable": upgradeable[:50],
     }
@@ -1702,12 +1705,12 @@ def upgrade_library_covers_to_vertical(limit: int = 20) -> dict[str, Any]:
             v_urls = [c["url"] for c in alts if c.get("orientation") == "vertical"]
             if not v_urls:
                 return row, None
-            cached = media_utils.cache_remote_cover(
+            cached = media_utils.cache_remote_cover_detailed(
                 v_urls[0],
                 fallback_urls=v_urls[1:4],
                 prefer_vertical=True,
             )
-            if cached.get("orientation") == "vertical" and cached.get("cover_url"):
+            if cached.get("cached") and cached.get("orientation") == "vertical" and cached.get("cover_url"):
                 return row, cached
         except Exception:
             pass

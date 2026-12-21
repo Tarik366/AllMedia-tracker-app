@@ -476,10 +476,11 @@ async function loadCoverSettingsAndAudit() {
       $("#setSgdbKey").value = cfgRes.settings.steamgriddb_api_key || "";
     }
     if (audRes && $("#coverAuditText")) {
-      const { vertical, horizontal, missing, upgradeable_count } = audRes;
+      const { vertical, horizontal, missing, remote = 0, upgradeable_count } = audRes;
+      const remoteTxt = remote > 0 ? ` · ${remote} harici` : "";
       $("#coverAuditText").textContent = upgradeable_count > 0
-        ? `📊 ${vertical} dikey · ${horizontal} yatay · ${missing} eksik kapak (${upgradeable_count} kayıt dikeye yükseltilebilir)`
-        : `✅ Harika! Arşivindeki tüm kapaklar dikey (${vertical} dikey kapak).`;
+        ? `📊 ${vertical} dikey${remoteTxt} · ${horizontal} yatay · ${missing} eksik kapak (${upgradeable_count} kayıt dikeye yükseltilebilir)`
+        : `✅ Harika! Arşivindeki yerel kapakların tamamı dikey (${vertical} dikey${remoteTxt}).`;
       const btn = $("#btnUpgradeVerticalCovers");
       if (btn) btn.disabled = upgradeable_count === 0;
     }

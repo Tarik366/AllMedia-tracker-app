@@ -325,8 +325,14 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                             cleaned = db.sanitize_widget_config(sval)
                         elif skey == "episode_settings":
                             cleaned = db.sanitize_episode_settings(sval)
+                            if not cleaned.get("tmdb_api_key"):
+                                prev_ep = db.load_episode_settings(conn)
+                                cleaned["tmdb_api_key"] = prev_ep.get("tmdb_api_key", "")
                         elif skey == "cover_settings":
                             cleaned = db.sanitize_cover_settings(sval)
+                            if not cleaned.get("steamgriddb_api_key"):
+                                prev_cv = db.load_cover_settings(conn)
+                                cleaned["steamgriddb_api_key"] = prev_cv.get("steamgriddb_api_key", "")
                         else:
                             continue
                     except ValueError:

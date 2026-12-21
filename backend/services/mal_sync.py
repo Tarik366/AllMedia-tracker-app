@@ -1163,7 +1163,7 @@ def fill_mal_covers(limit: int = 12) -> dict[str, Any]:
             )
             if cover:
                 try:
-                    cached = media_utils.cache_remote_cover(cover, prefer_vertical=True)
+                    cached = media_utils.cache_remote_cover_detailed(cover, prefer_vertical=True)
                     cover = cached.get("cover_url") or cover
                 except Exception:
                     pass

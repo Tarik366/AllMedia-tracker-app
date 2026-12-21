@@ -165,6 +165,57 @@ def fetch_cover_candidate(url: str, timeout: float = 6.0) -> dict[str, Any]:
     return {"raw": raw, "ext": ext, "width": w, "height": h, "orientation": orientation, "url": url}
 
 
+def cache_remote_cover_detailed(
+    url: str,
+    fallback_url: str = "",
+    fallback_urls: list[str] | None = None,
+    prefer_vertical: bool = True,
+) -> dict[str, Any]:
+    """Aday kapak URL'lerini dener, dikey öncelikli en kaliteli görseli yerel önbelleğe kaydeder."""
+    u_main = str(url or "").strip()
+    if not u_main:
+        raise ValueError("URL gerekli.")
+    candidates = [u_main]
+    if isinstance(fallback_urls, list):
+        for fu in fallback_urls:
+            s = str(fu or "").strip()
+            if s and s not in candidates:
+                candidates.append(s)
+    fb = str(fallback_url or "").strip()
+    if fb and fb not in candidates:
+        candidates.append(fb)
+
+    best_fallback: dict[str, Any] | None = None
+    for cand in candidates:
+        try:
+            info = fetch_cover_candidate(cand, timeout=6.5)
+            if not prefer_vertical or info["orientation"] == "vertical":
+                local_url = save_cover_bytes(info["raw"], info["ext"])
+                return {
+                    "cover_url": local_url,
+                    "cached": True,
+                    "width": info["width"],
+                    "height": info["height"],
+                    "orientation": info["orientation"],
+                }
+            if best_fallback is None or (info["width"] * info["height"]) > (best_fallback["width"] * best_fallback["height"]):
+                best_fallback = info
+        except Exception:
+            continue
+
+    if best_fallback is not None:
+        local_url = save_cover_bytes(best_fallback["raw"], best_fallback["ext"])
+        return {
+            "cover_url": local_url,
+            "cached": True,
+            "width": best_fallback["width"],
+            "height": best_fallback["height"],
+            "orientation": best_fallback["orientation"],
+        }
+
+    return {"cover_url": fb or u_main, "cached": False, "width": 0, "height": 0, "orientation": "unknown"}
+
+
 def cache_remote_cover(url: str) -> str:
     info = fetch_cover_candidate(url, timeout=8.0)
     return save_cover_bytes(info["raw"], info["ext"])
