@@ -14,13 +14,12 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
-from . import config, db, media_utils
+from . import browsers, config, db, media_utils
 from .services import backup, calendar, episodes, mal_sync, search
 
 SERVER_REF: dict[str, Any] = {"httpd": None}
@@ -117,6 +116,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_get_episode_settings()
             elif path == "/api/settings/covers":
                 self.handle_get_cover_settings()
+            elif path == "/api/settings/browsers":
+                self.handle_get_browser_settings()
             elif path == "/api/covers/audit":
                 self.send_json({"ok": True, **search.audit_library_covers()})
             elif path == "/api/sync/mal/status":
@@ -235,13 +236,23 @@ class AppHandler(BaseHTTPRequestHandler):
                 httpd = SERVER_REF.get("httpd")
                 cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
                 res = mal_sync.start_mal_oauth(redirect_uri=str(body.get("redirect_uri") or ""), server_port=cur_port)
+                bcfg = db.load_browser_settings()
+                req_mode = str(body.get("browser_mode") or "").strip().lower()
+                if not req_mode or req_mode == "default":
+                    req_mode = str(bcfg.get("oauth_browser") or "auto").strip().lower()
+                opened_info: dict[str, Any] = {"opened": False, "used": "none", "label": ""}
                 if body.get("open_browser", True):
-                    try:
-                        import webbrowser
-                        webbrowser.open(res["auth_url"])
-                    except Exception:
-                        pass
-                self.send_json({"ok": True, **res})
+                    opened_info = browsers.open_url_in_browser(
+                        res["auth_url"],
+                        browser_id=req_mode,
+                        oauth_clean=True,
+                        redirect_uri=res.get("redirect_uri", ""),
+                    )
+                self.send_json({"ok": True, **res, "opened_with": opened_info})
+            elif path == "/api/sync/mal/oauth/complete-manual":
+                body = self.read_json_body()
+                res = mal_sync.complete_mal_oauth_from_url(str(body.get("callback_url") or ""))
+                self.send_json(res)
             elif path == "/api/sync/mal/oauth/disconnect":
                 mal_sync.disconnect_mal_oauth()
                 httpd = SERVER_REF.get("httpd")
@@ -306,6 +317,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_save_episode_settings(self.read_json_body())
             elif path == "/api/settings/covers":
                 self.handle_save_cover_settings(self.read_json_body())
+            elif path == "/api/settings/browsers":
+                self.handle_save_browser_settings(self.read_json_body())
             elif path == "/api/settings/mal-api":
                 body = self.read_json_body()
                 saved = mal_sync.save_mal_api_settings(body.get("settings", body))
@@ -774,6 +787,42 @@ class AppHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
         self.send_json({"ok": True, "settings": clean, "has_steamgriddb_key": bool(clean["steamgriddb_api_key"]), "updated_at": ts})
+
+    def handle_get_browser_settings(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                cfg = db.load_browser_settings(conn)
+            finally:
+                conn.close()
+        self.send_json(
+            {
+                "settings": cfg,
+                "defaults": config.DEFAULT_BROWSER_SETTINGS,
+                "installed_browsers": browsers.detect_installed_browsers(),
+                "default_browser_hint": browsers.detect_default_browser_hint(),
+                "has_pywebview": browsers.has_pywebview(),
+            }
+        )
+
+    def handle_save_browser_settings(self, body: dict[str, Any]) -> None:
+        clean = db.sanitize_browser_settings(body.get("settings", body))
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO settings (setting_key, value_json, updated_at)
+                    VALUES ('browser_settings', ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(clean, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "settings": clean, "updated_at": ts})
 
     # -------------------- Episodes Handlers --------------------
 
@@ -1244,8 +1293,10 @@ class AppHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("Sadece geçerli http/https adresleri açılabilir.")
-        webbrowser.open(url, new=2)
-        self.send_json({"ok": True, "url": url})
+        bcfg = db.load_browser_settings()
+        pref = str(body.get("browser") or bcfg.get("external_browser") or "system").strip().lower()
+        info = browsers.open_url_in_browser(url, browser_id=pref, oauth_clean=False)
+        self.send_json({"ok": True, "url": url, "opened_with": info})
 
     def handle_launch_widget(self) -> None:
         widget_script = config.BASE_DIR / "widget.py"

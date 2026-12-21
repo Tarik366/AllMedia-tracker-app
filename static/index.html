@@ -618,12 +618,12 @@
             <div class="mal-api-opts">
               <label class="w-inline-check"><input type="checkbox" id="malApiIncSynopsis" checked /> <span>📖 Hikaye özetlerini (synopsis) çek</span></label>
               <label class="w-inline-check"><input type="checkbox" id="malApiAutoStart" /> <span>🔄 Uygulama açılışında otomatik senkronize et</span></label>
-              <label class="w-inline-check" id="malTwoWayLabel" title="OAuth2 bağlıyken yerel düzenlemeleri otomatik MAL'a gönder"><input type="checkbox" id="malApiTwoWay" disabled /> <span>⬆️ Düzenlemeleri otomatik MAL'a gönder (2 Yönlü)</span></label>
+              <label class="w-inline-check" id="malTwoWayLabel" title="OAuth2 bağlıyken yerel düzenlemeleri otomatik MAL'a gönder"><input type="checkbox" id="malApiTwoWay" disabled /> <span>⬆️ Düzenlemeleri otomatik MAL'a gönder <small style="color:var(--text-dim)">(OAuth2 gerekir)</small></span></label>
             </div>
             <div class="mal-oauth-bar">
               <div class="mal-oauth-redirect">
                 <span>Redirect URI:</span>
-                <input type="text" id="malRedirectUriInput" class="text-input text-sm" style="min-width:300px;max-width:380px;font-family:monospace;font-size:11px" value="http://127.0.0.1:47821/api/sync/mal/oauth/callback" title="MAL API Konsolundaki 'App Redirect URL' ile birebir aynı olmalıdır" />
+                <input type="text" id="malRedirectUriInput" class="text-input text-sm" style="min-width:390px;max-width:440px;font-family:monospace;font-size:11px" value="http://127.0.0.1:47821/api/sync/mal/oauth/callback" title="MAL API Konsolundaki 'App Redirect URL' ile birebir aynı olmalıdır" />
                 <button type="button" class="btn-ghost btn-xs" id="btnCopyMalRedirect" title="Redirect URI kopyala">📋</button>
               </div>
               <div class="mal-oauth-actions">
@@ -751,6 +751,47 @@
             <p class="panel-sub">Uygulamayı hemen denemek için her kategoriden örnek kayıtlar ekleyebilirsin (sonra istediğin gibi silebilirsin).</p>
             <div class="settings-actions">
               <button class="btn-secondary" id="btnSeedSamples">✨ Örnek Kayıtlar Ekle</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>🌐 Tarayıcı &amp; Pencere Ayarları</h2>
+            <p class="panel-sub"><strong>Zen Browser, Firefox, LibreWolf, Floorp, Chrome, Edge, Brave, Opera, Vivaldi, Arc</strong> ve dahili <strong>WebView2</strong> dahil tüm tarayıcıları destekler. OAuth2 girişlerinde çerez/container döngüsünü önlemek için izole temiz pencere kullanılır.</p>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px" id="detectedBrowsersSummary">Kurulu tarayıcılar taranıyor...</div>
+            <div style="display:grid;gap:8px;margin-bottom:10px">
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
+                <span>Uygulama Penceresi Motoru (<code>Baslat.bat</code>)</span>
+                <select id="setAppWindowEngine" class="select-input text-sm">
+                  <option value="auto">✨ Otomatik (Chromium --app → WebView2 → Zen/Firefox)</option>
+                  <option value="webview">🪟 Dahili WebView2 Penceresi (Zen/Firefox kullanıcıları için ideal)</option>
+                  <option value="chromium">⚡ Chromium Uygulama Penceresi (--app)</option>
+                  <option value="browser">🌐 Seçili Tarayıcıda Yeni Pencere (Zen / Firefox / Varsayılan)</option>
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
+                <span>Tercih Edilen Uygulama Tarayıcısı</span>
+                <select id="setAppBrowser" class="select-input text-sm">
+                  <option value="auto">Otomatik Algıla</option>
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
+                <span>Harici Link Tarayıcısı (YouTube, Steam, MAL, AniList vb.)</span>
+                <select id="setExternalBrowser" class="select-input text-sm">
+                  <option value="system">Sistem Varsayılan Tarayıcısı</option>
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
+                <span>MAL OAuth2 Giriş Penceresi</span>
+                <select id="setOauthBrowser" class="select-input text-sm">
+                  <option value="auto">🛡️ Otomatik Temiz Pencere (Zen/Firefox çerez sorunsuz)</option>
+                  <option value="chromium_clean">⚡ İzole Chromium Penceresi (Eklentisiz)</option>
+                  <option value="webview">🪟 Dahili WebView2 Penceresi</option>
+                  <option value="system">🌐 Sistem Varsayılan Tarayıcısı</option>
+                </select>
+              </label>
+            </div>
+            <div class="settings-actions">
+              <button type="button" class="btn-primary btn-sm" id="btnSaveBrowserSettings">💾 Tarayıcı Ayarlarını Kaydet</button>
             </div>
           </div>
 

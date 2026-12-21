@@ -1008,6 +1008,162 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             raw = bat.read_bytes()
             self.assertIn(b"\r\n", raw, f"{bat.name} must use Windows CRLF line endings")
 
+    def test_18_universal_browser_support_and_manual_oauth(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from backend import browsers, launcher
+        from backend.services import mal_sync
+
+        # 1. Verify full browser catalog covers Zen + Gecko + Chromium families
+        cat_ids = {b["id"] for b in browsers.BROWSER_CATALOG}
+        for required_id in ("zen", "firefox", "librewolf", "floorp", "waterfox", "edge", "chrome", "brave", "vivaldi", "opera", "opera_gx", "arc", "chromium"):
+            self.assertIn(required_id, cat_ids, f"Missing browser in catalog: {required_id}")
+
+        # 2. Command builders for Zen/Firefox (Gecko) and clean isolated Chromium OAuth
+        zen_cmd = browsers.build_gecko_window_command(r"C:\Fake\Zen Browser\zen.exe", "http://127.0.0.1:47821/")
+        self.assertEqual(zen_cmd, [r"C:\Fake\Zen Browser\zen.exe", "--new-window", "http://127.0.0.1:47821/"])
+        zen_priv = browsers.build_gecko_window_command(r"C:\Fake\Zen Browser\zen.exe", "https://myanimelist.net/v1/oauth2/authorize", private=True)
+        self.assertEqual(zen_priv[1], "--private-window")
+
+        clean_cmd = browsers.build_clean_oauth_chromium_command(r"C:\Fake\msedge.exe", "https://myanimelist.net/v1/oauth2/authorize")
+        self.assertTrue(any(arg.startswith("--app=https://myanimelist.net") for arg in clean_cmd))
+        self.assertTrue(any("oauth_profile" in arg for arg in clean_cmd))
+
+        # 3. Simulated Zen Browser detection via StartMenuInternet + launching in app/oauth/external modes
+        fake_zen_dir = Path(tempfile.mkdtemp(prefix="medya_zen_"))
+        fake_zen_exe = fake_zen_dir / "zen.exe"
+        fake_zen_exe.write_bytes(b"MZ")
+        try:
+            with patch.object(browsers, "_query_windows_startmenu_browsers", return_value=[("Zen Browser", str(fake_zen_exe))]):
+                detected = browsers.detect_installed_browsers()
+                zen_entry = next((b for b in detected if b["id"] == "zen"), None)
+                self.assertIsNotNone(zen_entry)
+                self.assertEqual(zen_entry["family"], "gecko")
+                self.assertFalse(zen_entry["supports_app_mode"])
+
+                # Launching Zen in app mode uses --new-window (not --app=)
+                fake_proc = MagicMock()
+                with patch.object(launcher.subprocess, "Popen", return_value=fake_proc) as popen_mock:
+                    proc = launcher.launch_window("http://127.0.0.1:47821/", mode="app", engine="auto", browser_id="zen")
+                    self.assertIs(proc, fake_proc)
+                    called_cmd = popen_mock.call_args[0][0]
+                    self.assertEqual(called_cmd[0], str(fake_zen_exe))
+                    self.assertEqual(called_cmd[1], "--new-window")
+
+                # Opening OAuth in Zen uses --private-window for clean cookies; normal external link uses direct URL
+                with patch.object(browsers.subprocess, "Popen", return_value=fake_proc) as b_popen:
+                    info_oauth = browsers.open_url_in_browser("https://myanimelist.net/v1/oauth2/authorize", browser_id="zen", oauth_clean=True)
+                    self.assertTrue(info_oauth["opened"])
+                    self.assertEqual(info_oauth["used"], "zen")
+                    self.assertEqual(b_popen.call_args[0][0][1], "--private-window")
+
+                    info_ext = browsers.open_url_in_browser("https://anilist.co/", browser_id="zen", oauth_clean=False)
+                    self.assertTrue(info_ext["opened"])
+                    self.assertEqual(b_popen.call_args[0][0], [str(fake_zen_exe), "https://anilist.co/"])
+        finally:
+            shutil.rmtree(fake_zen_dir, ignore_errors=True)
+
+        # 4. REST API GET/PUT /api/settings/browsers + backup round-trip + /api/open-external honors setting
+        st, _, raw = self.req("GET", "/api/settings/browsers")
+        self.assertEqual(st, 200)
+        bdata = json.loads(raw)
+        self.assertIn("installed_browsers", bdata)
+        self.assertIn("has_pywebview", bdata)
+        self.assertEqual(bdata["settings"]["app_window_engine"], "auto")
+
+        st, _, raw = self.req("PUT", "/api/settings/browsers", {
+            "settings": {
+                "app_window_engine": "webview",
+                "app_browser": "zen",
+                "external_browser": "zen",
+                "oauth_browser": "chromium_clean",
+            }
+        })
+        self.assertEqual(st, 200)
+        saved = json.loads(raw)["settings"]
+        self.assertEqual(saved["app_window_engine"], "webview")
+        self.assertEqual(saved["external_browser"], "zen")
+        self.assertEqual(saved["oauth_browser"], "chromium_clean")
+
+        with patch.object(browsers, "open_url_in_browser", return_value={"opened": True, "used": "zen", "label": "Zen Browser"}) as ext_mock:
+            st, _, raw = self.req("POST", "/api/open-external", {"url": "https://myanimelist.net/"})
+            self.assertEqual(st, 200)
+            ext_mock.assert_called_once_with("https://myanimelist.net/", browser_id="zen", oauth_clean=False)
+            self.assertEqual(json.loads(raw)["opened_with"]["used"], "zen")
+
+        # Export & import preserves browser_settings
+        _, _, exp_raw = self.req("GET", "/api/export")
+        exp = json.loads(exp_raw)
+        self.assertEqual(exp["settings"]["browser_settings"]["app_window_engine"], "webview")
+        self.req("PUT", "/api/settings/browsers", {"settings": {"app_window_engine": "auto", "external_browser": "system"}})
+        st, _, _ = self.req("POST", "/api/import", {"mode": "merge", "data": exp})
+        self.assertEqual(st, 200)
+        _, _, b_after = self.req("GET", "/api/settings/browsers")
+        self.assertEqual(json.loads(b_after)["settings"]["app_window_engine"], "webview")
+
+        # 5. Manual OAuth2 completion via both full callback URL and bare code
+        class MiniMalHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/v2/users/@me":
+                    body = json.dumps({"id": 7, "name": "ZenUser366"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                body = json.dumps({
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "access_token": "ZEN_ACCESS_TOK",
+                    "refresh_token": "ZEN_REF_TOK",
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        msrv = ThreadingHTTPServer(("127.0.0.1", 0), MiniMalHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(mal_sync, "MAL_API_BASE", f"http://127.0.0.1:{mp}/v2"), \
+                 patch.object(mal_sync, "MAL_TOKEN_URL", f"http://127.0.0.1:{mp}/v1/oauth2/token"):
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"client_id": "zen_cid_999"}})
+
+                # 5a. Full pasted callback URL
+                st, _, raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                self.assertEqual(st, 200)
+                s1 = json.loads(raw)["state"]
+                st, _, raw = self.req("POST", "/api/sync/mal/oauth/complete-manual", {
+                    "callback_url": f"http://127.0.0.1:47821/api/sync/mal/oauth/callback?code=MANUAL_CODE_URL_123456&state={s1}"
+                })
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(raw)["username"], "ZenUser366")
+
+                # 5b. Bare code pasted without state (auto-pairs with latest pending OAuth session!)
+                st, _, raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                self.assertEqual(st, 200)
+                st, _, raw = self.req("POST", "/api/sync/mal/oauth/complete-manual", {
+                    "callback_url": "BARE_MANUAL_CODE_9876543210"
+                })
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(raw)["username"], "ZenUser366")
+
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+        finally:
+            msrv.shutdown()
+            msrv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

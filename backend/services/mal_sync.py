@@ -304,9 +304,9 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
     port = int(server_port or config.DEFAULT_PORT)
     default_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
     cb_uri = redirect_uri.strip() or str(cfg.get("redirect_uri") or "").strip() or default_cb
-    state = secrets.token_urlsafe(24)
-    # MAL OAuth2 PKCE specifically uses code_challenge_method=plain (43..128 chars)
-    verifier = secrets.token_urlsafe(64)[:80]
+    state = secrets.token_hex(16)
+    # MAL OAuth2 PKCE uses code_challenge_method=plain (43..128 unreserved chars; pure hex avoids any parser quirks)
+    verifier = secrets.token_hex(32)
 
     with _OAUTH_LOCK:
         # Clean stale sessions older than 15 minutes
@@ -393,6 +393,29 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
         save_mal_sync_meta(username=oauth_user, source="api_v2_oauth")
 
     return {"ok": True, "username": oauth_user}
+
+
+def complete_mal_oauth_from_url(callback_url: str) -> dict[str, Any]:
+    raw = str(callback_url or "").strip()
+    if not raw:
+        raise ValueError("Geri dönüş URL'si veya yetkilendirme kodu boş bırakılamaz.")
+    code = ""
+    state = ""
+    if "code=" in raw:
+        parsed = urllib.parse.urlparse(raw)
+        qs = urllib.parse.parse_qs(parsed.query or raw.lstrip("?"))
+        code = (qs.get("code", [""])[0] or "").strip()
+        state = (qs.get("state", [""])[0] or "").strip()
+    elif "://" not in raw and len(raw) >= 16:
+        # Kullanıcı adres çubuğundan sadece code parametresini kopyaladıysa
+        code = raw
+    if not code:
+        raise ValueError("Yapıştırılan metinde geçerli bir 'code' parametresi bulunamadı.")
+    if not state:
+        with _OAUTH_LOCK:
+            if _OAUTH_PENDING:
+                state = max(_OAUTH_PENDING.items(), key=lambda kv: kv[1].get("created", 0))[0]
+    return complete_mal_oauth_callback(code, state)
 
 
 def disconnect_mal_oauth() -> None:

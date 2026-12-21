@@ -4,6 +4,104 @@
 
 import { CATEGORIES, state, $, todayStr, getStatusLabel, toast, api, actions } from "./core.js";
 
+let browserInfoCache = {
+  installed_browsers: [],
+  default_browser_hint: "",
+  has_pywebview: false,
+  settings: {
+    app_window_engine: "auto",
+    app_browser: "auto",
+    external_browser: "system",
+    oauth_browser: "auto",
+  },
+};
+
+function escOpt(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function loadBrowserSettings() {
+  try {
+    const res = await api("/api/settings/browsers");
+    browserInfoCache = {
+      installed_browsers: Array.isArray(res.installed_browsers) ? res.installed_browsers : [],
+      default_browser_hint: res.default_browser_hint || "",
+      has_pywebview: Boolean(res.has_pywebview),
+      settings: { ...browserInfoCache.settings, ...(res.settings || {}) },
+    };
+    const installed = browserInfoCache.installed_browsers;
+    const summaryEl = $("#detectedBrowsersSummary");
+    if (summaryEl) {
+      const names = installed.map((b) => {
+        const tag = b.id === browserInfoCache.default_browser_hint ? " ★" : "";
+        return `${b.name}${tag}`;
+      });
+      const wvText = browserInfoCache.has_pywebview ? " · WebView2 hazır ✓" : "";
+      summaryEl.textContent = names.length
+        ? `🔍 Algılananlar (${names.length}): ${names.join(", ")}${wvText}`
+        : `🔍 Özel tarayıcı algılanmadı (Sistem varsayılanı kullanılacak${wvText})`;
+    }
+
+    const cfg = browserInfoCache.settings;
+    if ($("#setAppWindowEngine")) {
+      $("#setAppWindowEngine").value = cfg.app_window_engine || "auto";
+    }
+    const appSel = $("#setAppBrowser");
+    if (appSel) {
+      appSel.innerHTML =
+        `<option value="auto">Otomatik Algıla</option>` +
+        installed.map((b) => `<option value="${escOpt(b.id)}">${escOpt(b.name)} (${b.family === "gecko" ? "Gecko" : "Chromium"})</option>`).join("");
+      appSel.value = cfg.app_browser || "auto";
+    }
+    const extSel = $("#setExternalBrowser");
+    if (extSel) {
+      extSel.innerHTML =
+        `<option value="system">Sistem Varsayılan Tarayıcısı</option>` +
+        installed.map((b) => `<option value="${escOpt(b.id)}">${escOpt(b.name)}</option>`).join("");
+      extSel.value = cfg.external_browser || "system";
+    }
+    const oauthSel = $("#setOauthBrowser");
+    if (oauthSel) {
+      oauthSel.innerHTML =
+        `<option value="auto">🛡️ Otomatik Temiz Pencere (Zen/Firefox çerez sorunsuz)</option>` +
+        `<option value="chromium_clean">⚡ İzole Chromium Penceresi (Eklentisiz)</option>` +
+        `<option value="webview">🪟 Dahili WebView2 Penceresi${browserInfoCache.has_pywebview ? "" : " (pywebview gerekir)"}</option>` +
+        `<option value="system">🌐 Sistem Varsayılan Tarayıcısı</option>` +
+        installed.map((b) => {
+          const modeHint = b.family === "gecko" ? "Gizli Pencere" : (b.supports_app_mode ? "Temiz Pencere" : "Normal");
+          return `<option value="${escOpt(b.id)}">${escOpt(b.name)} (${modeHint})</option>`;
+        }).join("");
+      oauthSel.value = cfg.oauth_browser || "auto";
+    }
+    return browserInfoCache;
+  } catch {
+    return browserInfoCache;
+  }
+}
+
+async function saveBrowserSettings() {
+  const payload = {
+    app_window_engine: $("#setAppWindowEngine")?.value || "auto",
+    app_browser: $("#setAppBrowser")?.value || "auto",
+    external_browser: $("#setExternalBrowser")?.value || "system",
+    oauth_browser: $("#setOauthBrowser")?.value || "auto",
+  };
+  try {
+    await api("/api/settings/browsers", {
+      method: "PUT",
+      body: JSON.stringify({ settings: payload }),
+    });
+    await loadBrowserSettings();
+    toast("Tarayıcı ve pencere ayarları kaydedildi ✓", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
 async function loadEpisodeSettings() {
   try {
     const res = await api("/api/settings/episodes");
@@ -194,7 +292,7 @@ async function clearMalApiCredentials() {
   }
 }
 
-async function startMalOauthFlow() {
+async function startMalOauthFlow(browserMode = "default") {
   // Always save typed Client ID / Secret / Redirect URI before starting OAuth2
   const cid = ($("#malApiClientId")?.value || "").trim();
   const csec = ($("#malApiClientSecret")?.value || "").trim();
@@ -202,16 +300,76 @@ async function startMalOauthFlow() {
   if (cid || csec || ruri) {
     await saveMalApiSettings(true);
   }
+  if (!browserInfoCache.installed_browsers.length) {
+    await loadBrowserSettings();
+  }
   try {
     const res = await api("/api/sync/mal/oauth/start", {
       method: "POST",
-      body: JSON.stringify({ open_browser: true, redirect_uri: ruri }),
+      body: JSON.stringify({ open_browser: true, redirect_uri: ruri, browser_mode: browserMode }),
     });
-    showMalResult(
-      "🔐 Tarayıcında MyAnimeList izin sayfası açıldı. 'Allow / İzin Ver' dedikten sonra buraya dönüp sayfayı yenileyebilir veya 5 saniye bekleyebilirsin.",
-      false
-    );
-    toast("MAL OAuth2 yetkilendirme tarayıcıda açıldı 🔐", "info");
+    const openedLabel = res.opened_with?.label || "Tarayıcı";
+    const installed = browserInfoCache.installed_browsers || [];
+    const pickerOpts = [
+      `<option value="chromium_clean">⚡ İzole Chromium (Temiz)</option>`,
+      `<option value="webview">🪟 Dahili WebView2</option>`,
+      ...installed.map((b) => `<option value="${escOpt(b.id)}">${escOpt(b.name)}</option>`),
+      `<option value="system">🌐 Sistem Varsayılanı</option>`,
+    ].join("");
+    const el = $("#malResultBanner");
+    if (el) {
+      el.className = "mal-result-banner";
+      el.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <span>🔐 MyAnimeList izin sayfası <strong>${escOpt(openedLabel)}</strong> ile açıldı. Zen / Firefox'ta çerez veya giriş döngüsü yaşarsan <strong>Dahili WebView2</strong> / <strong>Temiz Pencere</strong> seçeneklerini kullanabilir veya yönlendirme URL'sini aşağıya yapıştırabilirsin:</span>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <input type="text" id="malAuthUrlCopyInput" class="text-input text-sm" readonly style="flex:1;min-width:210px;font-family:monospace;font-size:11px" value="${escOpt(res.auth_url)}" />
+            <button type="button" class="btn-secondary btn-xs" id="btnCopyMalAuthUrl">📋 Linki Kopyala</button>
+            <button type="button" class="btn-primary btn-xs" id="btnMalOauthWebview">🪟 Dahili WebView2</button>
+            <button type="button" class="btn-secondary btn-xs" id="btnMalOauthClean">⚡ Temiz Pencere</button>
+            <select id="malOauthBrowserPick" class="select-input text-sm" style="max-width:190px;padding:3px 6px;font-size:11.5px">${pickerOpts}</select>
+            <button type="button" class="btn-ghost btn-xs" id="btnMalOauthPickGo">Aç ↗</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:4px;border-top:1px solid rgba(255,255,255,0.08)">
+            <input type="text" id="malManualCallbackInput" class="text-input text-sm" style="flex:1;min-width:240px;font-family:monospace;font-size:11px" placeholder="Otomatik yönlendirme olmazsa adres çubuğundaki callback URL'sini veya code değerini yapıştır..." />
+            <button type="button" class="btn-secondary btn-xs" id="btnMalManualComplete">✅ Manuel Tamamla</button>
+          </div>
+        </div>`;
+      el.style.display = "block";
+      $("#btnCopyMalAuthUrl")?.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(res.auth_url);
+          toast("OAuth2 linki kopyalandı 📋", "success");
+        } catch {
+          $("#malAuthUrlCopyInput")?.select();
+        }
+      });
+      $("#btnMalOauthWebview")?.addEventListener("click", () => startMalOauthFlow("webview"));
+      $("#btnMalOauthClean")?.addEventListener("click", () => startMalOauthFlow("chromium_clean"));
+      $("#btnMalOauthPickGo")?.addEventListener("click", () => {
+        const picked = $("#malOauthBrowserPick")?.value || "auto";
+        startMalOauthFlow(picked);
+      });
+      $("#btnMalManualComplete")?.addEventListener("click", async () => {
+        const val = ($("#malManualCallbackInput")?.value || "").trim();
+        if (!val) {
+          toast("Önce yönlendirme URL'sini veya code değerini yapıştır.", "error");
+          return;
+        }
+        try {
+          const done = await api("/api/sync/mal/oauth/complete-manual", {
+            method: "POST",
+            body: JSON.stringify({ callback_url: val }),
+          });
+          await loadMalSyncStatus();
+          showMalResult(`✅ MyAnimeList OAuth2 bağlantısı manuel olarak tamamlandı (@${done.username || "bağlı"})!`, false);
+          toast("MAL hesabı bağlandı ✓", "success");
+        } catch (mErr) {
+          toast(mErr.message, "error");
+        }
+      });
+    }
+    toast(`MAL OAuth2 açıldı: ${openedLabel} 🔐`, "info");
     // Poll briefly for completion so UI updates automatically after browser approval
     let tries = 0;
     const poll = setInterval(async () => {
@@ -618,7 +776,7 @@ export function bindSettingsEvents() {
       toast(uri, "info");
     }
   });
-  $("#btnMalOauthConnect")?.addEventListener("click", startMalOauthFlow);
+  $("#btnMalOauthConnect")?.addEventListener("click", () => startMalOauthFlow("default"));
   $("#btnMalOauthDisconnect")?.addEventListener("click", disconnectMalOauth);
   $("#btnMalPushAll")?.addEventListener("click", handleMalPushAll);
   $("#malUsernameForm").addEventListener("submit", handleMalUsernameSync);
@@ -667,9 +825,10 @@ export function bindSettingsEvents() {
     }
   });
   $("#btnBulkFillReleaseDates")?.addEventListener("click", handleBulkFillReleaseDates);
+  $("#btnSaveBrowserSettings")?.addEventListener("click", saveBrowserSettings);
   $("#btnSeedSamples").addEventListener("click", seedSampleData);
   $("#btnLaunchWidgetSettings").addEventListener("click", launchDesktopWidget);
   $("#btnShutdownApp").addEventListener("click", shutdownServer);
 }
 
-export { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
+export { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };

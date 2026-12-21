@@ -14,7 +14,7 @@ import { loadGifs, renderGifsView, openGifModal, closeGifModal, uploadGifFile, b
 import { loadAndRenderTierList, hideQuickTierPopover, bindTierListEvents } from "./tierlist.js";
 import { loadAndRenderAwards, closeAwardModal, bindAwardsEvents } from "./awards.js";
 import { loadAndRenderCalendar, closeCalendarEventModal, bindCalendarEvents } from "./calendar.js";
-import { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
+import { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
 
 async function loadEntries() {
   const data = await api("/api/entries");
@@ -159,6 +159,7 @@ function renderCurrentView() {
     loadMalSyncStatus();
     loadEpisodeSettings();
     loadCoverSettingsAndAudit();
+    loadBrowserSettings();
     updateMissingReleaseDatesUi();
   }
 }

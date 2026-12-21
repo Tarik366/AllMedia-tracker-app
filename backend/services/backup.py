@@ -333,6 +333,8 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                             if not cleaned.get("steamgriddb_api_key"):
                                 prev_cv = db.load_cover_settings(conn)
                                 cleaned["steamgriddb_api_key"] = prev_cv.get("steamgriddb_api_key", "")
+                        elif skey == "browser_settings":
+                            cleaned = db.sanitize_browser_settings(sval)
                         else:
                             continue
                     except ValueError:

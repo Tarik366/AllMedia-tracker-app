@@ -603,3 +603,43 @@ def load_cover_settings(conn: sqlite3.Connection) -> dict[str, Any]:
         return sanitize_cover_settings(json.loads(row["value_json"]))
     except Exception:
         return dict(config.DEFAULT_COVER_SETTINGS)
+
+
+def _clean_browser_id(val: Any, default: str) -> str:
+    s = str(val or "").strip().lower()
+    if not s:
+        return default
+    if re.fullmatch(r"[a-z0-9_-]{1,32}", s):
+        return s
+    return default
+
+
+def sanitize_browser_settings(raw: Any) -> dict[str, Any]:
+    cfg = dict(config.DEFAULT_BROWSER_SETTINGS)
+    if not isinstance(raw, dict):
+        return cfg
+    eng = str(raw.get("app_window_engine") or cfg["app_window_engine"]).strip().lower()
+    cfg["app_window_engine"] = eng if eng in ("auto", "chromium", "webview", "browser") else "auto"
+    cfg["app_browser"] = _clean_browser_id(raw.get("app_browser"), "auto")
+    cfg["external_browser"] = _clean_browser_id(raw.get("external_browser"), "system")
+    cfg["oauth_browser"] = _clean_browser_id(raw.get("oauth_browser"), "auto")
+    return cfg
+
+
+def load_browser_settings(conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    if conn is None:
+        with DB_LOCK:
+            c = get_db()
+            try:
+                return load_browser_settings(c)
+            finally:
+                c.close()
+    row = conn.execute(
+        "SELECT value_json FROM settings WHERE setting_key = 'browser_settings'"
+    ).fetchone()
+    if not row:
+        return dict(config.DEFAULT_BROWSER_SETTINGS)
+    try:
+        return sanitize_browser_settings(json.loads(row["value_json"]))
+    except Exception:
+        return dict(config.DEFAULT_BROWSER_SETTINGS)
