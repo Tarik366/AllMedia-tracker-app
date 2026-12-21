@@ -572,6 +572,32 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.assertEqual(push_manga["score"], 8)
         self.assertEqual(push_manga["num_chapters_read"], 12)
 
+    def test_13_launcher_mode_app_routing(self) -> None:
+        from unittest.mock import patch
+        from backend import launcher
+
+        cmd = launcher.build_chromium_app_command("msedge.exe", "http://127.0.0.1:47821/")
+        self.assertEqual(cmd[0], "msedge.exe")
+        self.assertIn("--app=http://127.0.0.1:47821/", cmd)
+        self.assertIn("--new-window", cmd)
+
+        # mode == "app" launches Chromium app subprocess and must NOT open regular browser
+        with patch.object(launcher, "find_chromium_app_browser", return_value="msedge.exe"), \
+             patch.object(launcher.subprocess, "Popen", return_value="FAKE_PROC") as mock_popen, \
+             patch.object(launcher.webbrowser, "open") as mock_wb:
+            proc = launcher.launch_window("http://127.0.0.1:47821/", mode="app")
+            self.assertEqual(proc, "FAKE_PROC")
+            mock_popen.assert_called_once()
+            mock_wb.assert_not_called()
+
+        # mode == "browser" opens regular browser and must NOT spawn Chromium --app
+        with patch.object(launcher.subprocess, "Popen") as mock_popen, \
+             patch.object(launcher.webbrowser, "open") as mock_wb:
+            proc = launcher.launch_window("http://127.0.0.1:47821/", mode="browser")
+            self.assertIsNone(proc)
+            mock_wb.assert_called_once_with("http://127.0.0.1:47821/")
+            mock_popen.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
