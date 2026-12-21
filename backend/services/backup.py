@@ -1,0 +1,337 @@
+# -*- coding: utf-8 -*-
+"""Tam JSON yedekleme (export) ve geri yükleme (import) servisi."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .. import config, db
+
+
+def export_full_backup() -> dict[str, Any]:
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            entries = [db.row_to_dict(r) for r in conn.execute("SELECT * FROM entries ORDER BY id ASC").fetchall()]
+            tiers = [
+                {
+                    "list_key": r["list_key"],
+                    "title": r["title"],
+                    "tiers": json.loads(r["tiers_json"]),
+                    "placements": json.loads(r["placements_json"]),
+                    "updated_at": r["updated_at"],
+                }
+                for r in conn.execute("SELECT * FROM tier_lists").fetchall()
+            ]
+            award_lists = [
+                {
+                    "list_key": r["list_key"],
+                    "title": r["title"],
+                    "subtitle": r["subtitle"] or "",
+                    "awards": json.loads(r["awards_json"]),
+                    "updated_at": r["updated_at"],
+                }
+                for r in conn.execute("SELECT * FROM award_lists").fetchall()
+            ]
+            settings_map: dict[str, Any] = {}
+            for r in conn.execute("SELECT setting_key, value_json FROM settings").fetchall():
+                val = json.loads(r["value_json"])
+                if r["setting_key"] == "episode_settings" and isinstance(val, dict):
+                    val = dict(val)
+                    val["tmdb_api_key"] = ""
+                settings_map[r["setting_key"]] = val
+            episodes_out = [
+                db.episode_row_to_dict(r)
+                for r in conn.execute("SELECT * FROM episodes ORDER BY entry_id ASC, season ASC, episode_number ASC").fetchall()
+            ]
+            gifs_out = [
+                db.gif_row_to_dict(r)
+                for r in conn.execute("SELECT * FROM gifs ORDER BY id ASC").fetchall()
+            ]
+            cal_events_out = [
+                db.calendar_event_row_to_dict(r)
+                for r in conn.execute("SELECT * FROM calendar_events ORDER BY event_date ASC, id ASC").fetchall()
+            ]
+        finally:
+            conn.close()
+
+    return {
+        "app": config.APP_NAME,
+        "version": 6,
+        "exported_at": db.now_iso(),
+        "entries": entries,
+        "episodes": episodes_out,
+        "gifs": gifs_out,
+        "calendar_events": cal_events_out,
+        "tier_lists": tiers,
+        "award_lists": award_lists,
+        "settings": settings_map,
+    }
+
+
+def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("Geçersiz yedek dosyası.")
+    entries = data.get("entries", [])
+    episodes_in = data.get("episodes", [])
+    gifs_in = data.get("gifs", [])
+    cal_events_in = data.get("calendar_events", [])
+    tier_lists = data.get("tier_lists", [])
+    award_lists = data.get("award_lists", [])
+    settings_map = data.get("settings", {})
+    if not isinstance(entries, list):
+        raise ValueError("entries listesi bulunamadı.")
+
+    ts = db.now_iso()
+    imported_count = 0
+    id_map: dict[int, int] = {}
+
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            if mode == "replace":
+                conn.execute("DELETE FROM episodes")
+                conn.execute("DELETE FROM entries")
+                conn.execute("DELETE FROM gifs")
+                conn.execute("DELETE FROM calendar_events")
+                conn.execute("DELETE FROM tier_lists")
+                conn.execute("DELETE FROM award_lists")
+
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    clean = db.sanitize_entry_payload(item, partial=False)
+                except ValueError:
+                    continue
+                old_id = item.get("id")
+                cur = conn.execute(
+                    """
+                    INSERT INTO entries (
+                        title, category, status, start_date, end_date,
+                        progress_current, progress_total, progress_unit,
+                        rating, platform_meta, notes, cover_url, favorite,
+                        external_id, source_url, tags, priority, synopsis, release_date, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        clean["title"],
+                        clean["category"],
+                        clean["status"],
+                        clean["start_date"],
+                        clean["end_date"],
+                        clean["progress_current"],
+                        clean["progress_total"],
+                        clean["progress_unit"],
+                        clean["rating"],
+                        clean["platform_meta"],
+                        clean["notes"],
+                        clean["cover_url"],
+                        clean["favorite"],
+                        clean.get("external_id", ""),
+                        clean.get("source_url", ""),
+                        clean.get("tags", ""),
+                        clean.get("priority", "medium"),
+                        clean.get("synopsis", ""),
+                        clean.get("release_date", ""),
+                        str(item.get("created_at") or ts),
+                        str(item.get("updated_at") or ts),
+                    ),
+                )
+                if isinstance(old_id, int):
+                    id_map[old_id] = int(cur.lastrowid)
+                imported_count += 1
+
+            if isinstance(episodes_in, list):
+                for ep in episodes_in:
+                    if not isinstance(ep, dict):
+                        continue
+                    orig_eid = ep.get("entry_id")
+                    mapped_eid = id_map.get(orig_eid) if isinstance(orig_eid, int) else None
+                    if not mapped_eid:
+                        continue
+                    try:
+                        s = max(1, int(ep.get("season", 1)))
+                        n = max(1, int(ep.get("episode_number", 1)))
+                        r_val = round(max(0.0, min(10.0, float(ep.get("rating") or 0))), 1)
+                    except (TypeError, ValueError):
+                        continue
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO episodes (
+                            entry_id, season, episode_number, title, rating, watched, note,
+                            air_date, runtime, is_filler, is_recap, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            mapped_eid,
+                            s,
+                            n,
+                            str(ep.get("title") or "")[:160],
+                            r_val,
+                            1 if ep.get("watched") else 0,
+                            str(ep.get("note") or "")[:1000],
+                            db.parse_flexible_date(ep.get("air_date")),
+                            max(0, int(ep.get("runtime") or 0)),
+                            1 if ep.get("is_filler") else 0,
+                            1 if ep.get("is_recap") else 0,
+                            str(ep.get("updated_at") or ts),
+                        ),
+                    )
+
+            if isinstance(gifs_in, list):
+                for g in gifs_in:
+                    if not isinstance(g, dict):
+                        continue
+                    try:
+                        clean_g = db.sanitize_gif_payload(g, partial=False)
+                    except ValueError:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO gifs (title, gif_url, source_url, tags, notes, favorite, width, height, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clean_g["title"],
+                            clean_g["gif_url"],
+                            clean_g["source_url"],
+                            clean_g["tags"],
+                            clean_g["notes"],
+                            clean_g["favorite"],
+                            clean_g.get("width", 0),
+                            clean_g.get("height", 0),
+                            str(g.get("created_at") or ts),
+                            str(g.get("updated_at") or ts),
+                        ),
+                    )
+
+            if isinstance(cal_events_in, list):
+                for ce in cal_events_in:
+                    if not isinstance(ce, dict):
+                        continue
+                    try:
+                        clean_ce = db.sanitize_calendar_event_payload(ce, partial=False)
+                    except ValueError:
+                        continue
+                    orig_lid = ce.get("linked_entry_id")
+                    mapped_lid = id_map.get(orig_lid, orig_lid) if isinstance(orig_lid, int) else None
+                    conn.execute(
+                        """
+                        INSERT INTO calendar_events (title, category, event_date, event_type, priority, cover_url, notes, linked_entry_id, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clean_ce["title"],
+                            clean_ce["category"],
+                            clean_ce["event_date"],
+                            clean_ce["event_type"],
+                            clean_ce["priority"],
+                            clean_ce["cover_url"],
+                            clean_ce["notes"],
+                            mapped_lid,
+                            str(ce.get("created_at") or ts),
+                            str(ce.get("updated_at") or ts),
+                        ),
+                    )
+
+            if isinstance(tier_lists, list):
+                for tl in tier_lists:
+                    if not isinstance(tl, dict) or not tl.get("list_key"):
+                        continue
+                    placements = tl.get("placements") or {}
+                    remapped_placements = {
+                        str(tid): [id_map.get(i, i) for i in ids if isinstance(i, int)]
+                        for tid, ids in placements.items()
+                        if isinstance(ids, list)
+                    }
+                    conn.execute(
+                        """
+                        INSERT INTO tier_lists (list_key, title, tiers_json, placements_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(list_key) DO UPDATE SET
+                            title = excluded.title,
+                            tiers_json = excluded.tiers_json,
+                            placements_json = excluded.placements_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            str(tl["list_key"]),
+                            str(tl.get("title", "")),
+                            json.dumps(tl.get("tiers") or config.DEFAULT_TIERS, ensure_ascii=False),
+                            json.dumps(remapped_placements, ensure_ascii=False),
+                            str(tl.get("updated_at") or ts),
+                        ),
+                    )
+
+            if isinstance(award_lists, list):
+                for al in award_lists:
+                    if not isinstance(al, dict) or not al.get("list_key"):
+                        continue
+                    remapped_awards = []
+                    for aw in al.get("awards") or []:
+                        if not isinstance(aw, dict):
+                            continue
+                        wid = aw.get("winner_id")
+                        new_wid = id_map.get(wid, wid) if isinstance(wid, int) else None
+                        nids = aw.get("nominee_ids") or []
+                        remapped_awards.append(
+                            {
+                                "id": str(aw.get("id") or f"aw_{len(remapped_awards)}"),
+                                "title": str(aw.get("title") or ""),
+                                "icon": str(aw.get("icon") or "🏆"),
+                                "winner_id": new_wid,
+                                "nominee_ids": [id_map.get(n, n) for n in nids if isinstance(n, int)],
+                                "note": str(aw.get("note") or ""),
+                            }
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO award_lists (list_key, title, subtitle, awards_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(list_key) DO UPDATE SET
+                            title = excluded.title,
+                            subtitle = excluded.subtitle,
+                            awards_json = excluded.awards_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            str(al["list_key"]),
+                            str(al.get("title", "")),
+                            str(al.get("subtitle", "")),
+                            json.dumps(remapped_awards, ensure_ascii=False),
+                            str(al.get("updated_at") or ts),
+                        ),
+                    )
+
+            if isinstance(settings_map, dict):
+                for skey, sval in settings_map.items():
+                    if not isinstance(sval, dict):
+                        continue
+                    try:
+                        if skey == "search_engines":
+                            cleaned = db.sanitize_search_engines(sval)
+                        elif skey == "widget_config":
+                            cleaned = db.sanitize_widget_config(sval)
+                        elif skey == "episode_settings":
+                            cleaned = db.sanitize_episode_settings(sval)
+                        else:
+                            continue
+                    except ValueError:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO settings (setting_key, value_json, updated_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(setting_key) DO UPDATE SET
+                            value_json = excluded.value_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (skey, json.dumps(cleaned, ensure_ascii=False), ts),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return {"ok": True, "imported_count": imported_count}

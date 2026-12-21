@@ -1,0 +1,230 @@
+# -*- coding: utf-8 -*-
+"""Merkezi yapılandırma, dosya yolları ve varsayılan değerler."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+APP_NAME = "Medya Günlüğü"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 47821
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+DATA_DIR = BASE_DIR / "data"
+COVERS_DIR = DATA_DIR / "covers"
+GIFS_DIR = DATA_DIR / "gifs"
+DB_PATH = DATA_DIR / "media_tracker.db"
+
+VALID_CATEGORIES = {"game", "movie", "series", "anime", "manga", "book", "youtube"}
+VALID_STATUSES = {"in_progress", "completed", "planned", "on_hold", "dropped"}
+VALID_PRIORITIES = {"high", "medium", "low"}
+
+DEFAULT_TIERS = [
+    {"id": "S", "label": "S", "color": "#ff595e"},
+    {"id": "A", "label": "A", "color": "#ff924c"},
+    {"id": "B", "label": "B", "color": "#ffca3a"},
+    {"id": "C", "label": "C", "color": "#8ac926"},
+    {"id": "D", "label": "D", "color": "#1982c4"},
+    {"id": "F", "label": "F", "color": "#8b5cf6"},
+]
+
+DEFAULT_SEARCH_ENGINES = {
+    "game": [
+        {"id": "se_hltb", "name": "HowLongToBeat", "url": "https://howlongtobeat.com/?q=%s"},
+        {"id": "se_steam", "name": "Steam", "url": "https://store.steampowered.com/search/?term=%s"},
+        {"id": "se_backloggd", "name": "Backloggd", "url": "https://www.backloggd.com/search/games/%s"},
+    ],
+    "movie": [
+        {"id": "se_letterboxd", "name": "Letterboxd", "url": "https://letterboxd.com/search/%s/"},
+        {"id": "se_imdb_m", "name": "IMDb", "url": "https://www.imdb.com/find/?q=%s&s=tt&ttype=ft"},
+    ],
+    "series": [
+        {"id": "se_imdb_s", "name": "IMDb", "url": "https://www.imdb.com/find/?q=%s&s=tt&ttype=tv"},
+        {"id": "se_tvmaze", "name": "TVMaze", "url": "https://www.tvmaze.com/search?q=%s"},
+    ],
+    "anime": [
+        {"id": "se_anilist_a", "name": "AniList", "url": "https://anilist.co/search/anime?search=%s"},
+        {"id": "se_mal_a", "name": "MyAnimeList", "url": "https://myanimelist.net/anime.php?q=%s"},
+    ],
+    "manga": [
+        {"id": "se_mangadex", "name": "MangaDex", "url": "https://mangadex.org/titles?q=%s"},
+        {"id": "se_anilist_m", "name": "AniList", "url": "https://anilist.co/search/manga?search=%s"},
+        {"id": "se_mal_m", "name": "MyAnimeList", "url": "https://myanimelist.net/manga.php?q=%s"},
+    ],
+    "book": [
+        {"id": "se_1000kitap", "name": "1000Kitap", "url": "https://1000kitap.com/ara?q=%s"},
+        {"id": "se_goodreads", "name": "Goodreads", "url": "https://www.goodreads.com/search?q=%s"},
+    ],
+    "youtube": [
+        {"id": "se_youtube", "name": "YouTube", "url": "https://www.youtube.com/results?search_query=%s"},
+    ],
+}
+
+DEFAULT_WIDGET_CONFIG = {
+    "default_tab": "progress",
+    "categories": ["game", "movie", "series", "anime", "manga", "book"],
+    "density": "poster",
+    "always_on_top": False,
+    "locked": False,
+    "opacity": 0.96,
+    "max_items": 12,
+    "show_search_btn": True,
+    "show_progress_bar": True,
+    "hide_tabs": False,
+    "releases_scope": "month",
+    "releases_hype_only": False,
+    "width": 390,
+    "height": 600,
+    "x": None,
+    "y": None,
+    "auto_refresh_sec": 10,
+}
+
+DEFAULT_EPISODE_SETTINGS = {
+    "fetch_titles": True,
+    "fetch_dates_runtime": True,
+    "fetch_filler": True,
+    "tmdb_api_key": "",
+    "tmdb_language": "tr-TR",
+}
+
+
+def default_unit_for_category(category: str) -> str:
+    return {
+        "game": "saat",
+        "movie": "dk",
+        "series": "bölüm",
+        "anime": "bölüm",
+        "manga": "bölüm",
+        "book": "sayfa",
+        "youtube": "dk",
+    }.get(category, "birim")
+
+
+def get_sample_entries() -> list[dict[str, Any]]:
+    year = datetime.now().year
+    return [
+        {
+            "title": "Elden Ring",
+            "category": "game",
+            "status": "completed",
+            "start_date": f"{year}-01-12",
+            "end_date": f"{year}-02-24",
+            "progress_current": 112,
+            "progress_total": 100,
+            "progress_unit": "saat",
+            "rating": 9.5,
+            "platform_meta": "PC / Steam",
+            "notes": "Keşif hissi ve boss savaşları inanılmazdı. Malenia birkaç günümü aldı ama değdi.",
+            "cover_url": "",
+            "favorite": True,
+        },
+        {
+            "title": "Hades II",
+            "category": "game",
+            "status": "in_progress",
+            "start_date": f"{year}-11-05",
+            "end_date": "",
+            "progress_current": 24,
+            "progress_total": 45,
+            "progress_unit": "saat",
+            "rating": 9.0,
+            "platform_meta": "PC",
+            "notes": "Oynanış akıcılığı harika, her akşam birkaç run atıyorum.",
+            "cover_url": "",
+            "favorite": False,
+        },
+        {
+            "title": "Dune: Part Two",
+            "category": "movie",
+            "status": "completed",
+            "start_date": f"{year}-03-10",
+            "end_date": f"{year}-03-10",
+            "progress_current": 166,
+            "progress_total": 166,
+            "progress_unit": "dk",
+            "rating": 9.5,
+            "platform_meta": "Denis Villeneuve",
+            "notes": "Ses tasarımı ve sinematografi yılın en iyisi.",
+            "cover_url": "",
+            "favorite": True,
+        },
+        {
+            "title": "Severance",
+            "category": "series",
+            "status": "completed",
+            "start_date": f"{year}-04-02",
+            "end_date": f"{year}-04-14",
+            "progress_current": 19,
+            "progress_total": 19,
+            "progress_unit": "bölüm",
+            "rating": 9.0,
+            "platform_meta": "Apple TV+",
+            "notes": "Gizemi ve atmosferi çok sürükleyici, final bölümü nefes kesti.",
+            "cover_url": "",
+            "favorite": True,
+        },
+        {
+            "title": "Frieren: Beyond Journey's End",
+            "category": "anime",
+            "status": "completed",
+            "start_date": f"{year}-05-01",
+            "end_date": f"{year}-05-19",
+            "progress_current": 28,
+            "progress_total": 28,
+            "progress_unit": "bölüm",
+            "rating": 10.0,
+            "platform_meta": "Madhouse",
+            "notes": "Müzikleri, dingin anlatımı ve karakter gelişimiyle başyapıt.",
+            "cover_url": "",
+            "favorite": True,
+        },
+        {
+            "title": "Vagabond",
+            "category": "manga",
+            "status": "in_progress",
+            "start_date": f"{year}-08-15",
+            "end_date": "",
+            "progress_current": 185,
+            "progress_total": 327,
+            "progress_unit": "bölüm",
+            "rating": 9.5,
+            "platform_meta": "Takehiko Inoue",
+            "notes": "Çizimler sanat eseri seviyesinde.",
+            "cover_url": "",
+            "favorite": True,
+        },
+        {
+            "title": "Dune",
+            "category": "book",
+            "status": "completed",
+            "start_date": f"{year}-06-10",
+            "end_date": f"{year}-07-04",
+            "progress_current": 688,
+            "progress_total": 688,
+            "progress_unit": "sayfa",
+            "rating": 9.0,
+            "platform_meta": "Frank Herbert",
+            "notes": "Evren kurgusu ve politik katmanlar filmi izledikten sonra bile büyüledi.",
+            "cover_url": "",
+            "favorite": False,
+        },
+        {
+            "title": "Cyberpunk 2077: Phantom Liberty",
+            "category": "game",
+            "status": "planned",
+            "start_date": "",
+            "end_date": "",
+            "progress_current": 0,
+            "progress_total": 35,
+            "progress_unit": "saat",
+            "rating": 0,
+            "platform_meta": "PC",
+            "notes": "Kış tatilinde başlayacağım.",
+            "cover_url": "",
+            "favorite": False,
+        },
+    ]

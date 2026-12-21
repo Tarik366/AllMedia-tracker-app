@@ -1,0 +1,452 @@
+/* ============================================================
+   Medya Günlüğü — Core State, Constants & Shared Utilities
+   ============================================================ */
+
+export const actions = {};
+
+const CATEGORIES = {
+  game:   { label: "Oyunlar",  singular: "Oyun",  icon: "🎮", color: "#38bdf8", grad: ["#0284c7", "#312e81"], unit: "saat",  activeVerb: "Oynuyorum", metaLabel: "Platform",         metaPlaceholder: "PC, Steam, PS5, Switch..." },
+  movie:  { label: "Filmler",  singular: "Film",  icon: "🎬", color: "#f43f5e", grad: ["#e11d48", "#4c1d95"], unit: "dk",    activeVerb: "İzliyorum", metaLabel: "Yönetmen / Yer",   metaPlaceholder: "Yönetmen veya platform..." },
+  series: { label: "Diziler",  singular: "Dizi",  icon: "📺", color: "#a855f7", grad: ["#9333ea", "#1e3a8a"], unit: "bölüm", activeVerb: "İzliyorum", metaLabel: "Platform / Sezon", metaPlaceholder: "Netflix, HBO, 2. Sezon..." },
+  anime:  { label: "Animeler", singular: "Anime", icon: "🌸", color: "#ec4899", grad: ["#db2777", "#3b0764"], unit: "bölüm", activeVerb: "İzliyorum", metaLabel: "Stüdyo / Sezon",   metaPlaceholder: "Madhouse, MAPPA..." },
+  manga:   { label: "Mangalar", singular: "Manga",   icon: "🗯️", color: "#f59e0b", grad: ["#d97706", "#7c2d12"], unit: "bölüm", activeVerb: "Okuyorum",  metaLabel: "Yazar / Çizer",    metaPlaceholder: "Takehiko Inoue, Kentaro Miura..." },
+  book:    { label: "Kitaplar", singular: "Kitap",   icon: "📚", color: "#10b981", grad: ["#059669", "#064e3b"], unit: "sayfa", activeVerb: "Okuyorum",  metaLabel: "Yazar / Yayınevi", metaPlaceholder: "Frank Herbert, İthaki..." },
+  youtube: { label: "YouTube",  singular: "YouTube", icon: "▶️", color: "#ef4444", grad: ["#dc2626", "#450a0a"], unit: "dk",    activeVerb: "İzliyorum", metaLabel: "Kanal",            metaPlaceholder: "Kanal adı..." },
+};
+
+const CLASSIC_CATEGORIES = ["game", "movie", "series", "anime", "manga", "book"];
+
+const STATUS_META = {
+  in_progress: { label: "Devam Ediyor", icon: "⚡" },
+  completed:   { label: "Bitirdim",     icon: "✅" },
+  planned:     { label: "Planlıyorum",  icon: "📌" },
+  on_hold:     { label: "Beklemede",    icon: "⏸️" },
+  dropped:     { label: "Bıraktım",     icon: "❌" },
+};
+
+const PRIORITY_META = {
+  high:   { label: "Çok Bekliyorum", short: "Çok Beklenen", icon: "🔥", rank: 3, color: "#f97316" },
+  medium: { label: "İlgimi Çekiyor", short: "İlgimi Çekiyor", icon: "⭐", rank: 2, color: "#38bdf8" },
+  low:    { label: "Belki Bakarım",  short: "Belki",          icon: "👀", rank: 1, color: "#94a3b8" },
+};
+
+function getPriorityMeta(prio) {
+  return PRIORITY_META[prio] || PRIORITY_META.medium;
+}
+
+const MONTHS_TR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+
+const DEFAULT_TIERS = [
+  { id: "S", label: "S", color: "#ff595e" },
+  { id: "A", label: "A", color: "#ff924c" },
+  { id: "B", label: "B", color: "#ffca3a" },
+  { id: "C", label: "C", color: "#8ac926" },
+  { id: "D", label: "D", color: "#1982c4" },
+  { id: "F", label: "F", color: "#8b5cf6" },
+];
+
+const EXTRA_TIER_COLORS = ["#ec4899", "#14b8a6", "#f97316", "#64748b", "#ef4444", "#22c55e"];
+
+const AWARD_TEMPLATES = {
+  mixed: [
+    { icon: "🏆", title: "Yılın En İyisi (Genel)" },
+    { icon: "🎮", title: "Yılın Oyunu (GOTY)" },
+    { icon: "🎬", title: "Yılın Filmi" },
+    { icon: "📺", title: "Yılın Dizisi" },
+    { icon: "🌸", title: "Yılın Animesi" },
+    { icon: "🗯️", title: "Yılın Mangası" },
+    { icon: "📚", title: "Yılın Kitabı" },
+    { icon: "💎", title: "Yılın Gizli Hazinesi" },
+  ],
+  game_awards: [
+    { icon: "🏆", title: "Yılın Oyunu (GOTY)" },
+    { icon: "📖", title: "En İyi Hikaye / Anlatım" },
+    { icon: "🎨", title: "En İyi Sanat Yönetimi" },
+    { icon: "🎵", title: "En İyi Müzik / Soundtrack" },
+    { icon: "⚔️", title: "En İyi Aksiyon / Oynanış" },
+    { icon: "👑", title: "En İyi Boss / Unutulmaz An" },
+    { icon: "💎", title: "En İyi Bağımsız (Indie) Oyun" },
+    { icon: "🔥", title: "En Çok Saat Gömdüğüm Oyun" },
+  ],
+  anime_manga: [
+    { icon: "👑", title: "Yılın Animesi" },
+    { icon: "🗯️", title: "Yılın Mangası" },
+    { icon: "🎨", title: "En İyi Animasyon / Çizim" },
+    { icon: "🎵", title: "En İyi Opening / OST" },
+    { icon: "⚔️", title: "En İyi Dövüş Sahnesi" },
+    { icon: "😭", title: "En Duygusal Bölüm / Final" },
+  ],
+  fun_personal: [
+    { icon: "🤯", title: "En Büyük Sürpriz / Plot Twist" },
+    { icon: "😭", title: "En Çok Duygulandıran" },
+    { icon: "😂", title: "En Çok Güldüren" },
+    { icon: "🔥", title: "Başından Kalkamadığım Yapım" },
+    { icon: "💎", title: "Beklediğimden Çok Daha İyi Çıkan" },
+    { icon: "💔", title: "Yılın Hayal Kırıklığı" },
+  ],
+};
+
+const state = {
+  entries: [],
+  currentView: "dashboard",
+  libraryCategory: "all",
+  libraryStatus: "all",
+  libraryYear: "all",
+  librarySort: "updated_desc",
+  libraryFavOnly: false,
+  libraryMode: "grid", // grid | table
+  searchQuery: "",
+
+  // Tier list state
+  tierYear: String(new Date().getFullYear()),
+  tierCategory: "all",
+  tierScope: "completed",
+  tierTitle: "",
+  tiers: structuredClone(DEFAULT_TIERS),
+  placements: {},
+  tierSaveTimer: null,
+  dragEntryId: null,
+
+  // Stats state
+  statsYear: String(new Date().getFullYear()),
+
+  // Personal Awards state
+  awardsListKey: `year:${new Date().getFullYear()}`,
+  awardsCustomLists: [],
+  awardsTitle: "",
+  awardsSubtitle: "",
+  awardsItems: [],
+  awardsSaveTimer: null,
+  editingAwardId: null,
+  awardModalMode: "winner", // winner | nominees
+  awardDraftWinnerId: null,
+  awardDraftNomineeIds: [],
+
+  // Modal state
+  modalCategory: "game",
+  editingId: null,
+
+  // Search engines per category (Issue #3)
+  searchEngines: {},
+  defaultSearchEngines: {},
+  settingsSeCategory: "game",
+
+  // Episode Rating & Heatmap state
+  epEntry: null,
+  epList: [],
+  epStats: null,
+  epViewMode: "heatmap", // heatmap | list
+  epSelectedKey: null,   // "season:episode_number"
+  epSettings: {
+    fetch_titles: true,
+    fetch_dates_runtime: true,
+    fetch_filler: true,
+    tmdb_api_key: "",
+    tmdb_language: "tr-TR",
+  },
+
+  // YouTube Archive state
+  ytSearch: "",
+  ytTag: "all",
+  ytYear: "all",
+  ytSort: "updated_desc",
+  ytFavOnly: false,
+  editingYtId: null,
+
+  // GIF Vault state
+  gifs: [],
+  gifSearch: "",
+  gifTag: "all",
+  gifFavOnly: false,
+  gifPerfMode: localStorage.getItem("medya_gif_perf") === "1",
+  editingGifId: null,
+};
+
+
+/* -------------------- Helpers -------------------- */
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function todayStr() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateTR(iso) {
+  if (!iso) return "";
+  const parts = iso.split("-");
+  if (parts.length !== 3) return iso;
+  const mIdx = parseInt(parts[1], 10) - 1;
+  const mName = MONTHS_TR[mIdx] || parts[1];
+  return `${parseInt(parts[2], 10)} ${mName} ${parts[0]}`;
+}
+
+function formatFlexibleReleaseTR(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return formatDateTR(s);
+  const mYm = s.match(/^(\d{4})-(\d{2})$/);
+  if (mYm) {
+    const mIdx = parseInt(mYm[2], 10) - 1;
+    return `${MONTHS_TR[mIdx] || mYm[2]} ${mYm[1]}`;
+  }
+  if (/^\d{4}$/.test(s)) return s;
+  return s;
+}
+
+function calcDaysBetween(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const s = new Date(startIso + "T00:00:00");
+  const e = new Date(endIso + "T00:00:00");
+  if (isNaN(s) || isNaN(e) || e < s) return null;
+  const days = Math.round((e - s) / 86400000) + 1;
+  return days;
+}
+
+function entryYear(entry) {
+  if (entry.end_date && entry.end_date.length >= 4) return entry.end_date.slice(0, 4);
+  if (entry.start_date && entry.start_date.length >= 4) return entry.start_date.slice(0, 4);
+  if (entry.created_at && entry.created_at.length >= 4) return entry.created_at.slice(0, 4);
+  return String(new Date().getFullYear());
+}
+
+function formatNumber(n) {
+  const num = Number(n) || 0;
+  return Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, "");
+}
+
+function getStatusLabel(status, category) {
+  if (status === "in_progress" && CATEGORIES[category]) {
+    return CATEGORIES[category].activeVerb;
+  }
+  return STATUS_META[status]?.label || status;
+}
+
+function getInitials(title) {
+  const words = String(title || "?").trim().split(/\s+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+
+function hashTitle(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function posterGradient(entry) {
+  const cat = CATEGORIES[entry.category] || CATEGORIES.game;
+  const angle = 125 + (hashTitle(entry.title) % 55);
+  return `linear-gradient(${angle}deg, ${cat.grad[0]}, ${cat.grad[1]})`;
+}
+
+function resolveCoverSrc(coverUrl) {
+  if (!coverUrl) return "";
+  if (coverUrl.startsWith("/api/") || coverUrl.startsWith("data:")) return coverUrl;
+  return `/api/image-proxy?url=${encodeURIComponent(coverUrl)}`;
+}
+
+function renderPosterHtml(entry, compact = false) {
+  const cat = CATEGORIES[entry.category] || CATEGORIES.game;
+  if (entry.cover_url) {
+    return `<img src="${esc(resolveCoverSrc(entry.cover_url))}" alt="${esc(entry.title)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+            <div class="gen-poster" style="display:none;background:${posterGradient(entry)}">
+              <div class="gen-poster-top"><span>${cat.icon}</span></div>
+              ${compact ? "" : `<div class="gen-poster-initials">${esc(getInitials(entry.title))}</div>`}
+              <div class="gen-poster-title">${esc(entry.title)}</div>
+            </div>`;
+  }
+  return `<div class="gen-poster" style="background:${posterGradient(entry)}">
+            <div class="gen-poster-top"><span>${cat.icon}</span></div>
+            ${compact ? "" : `<div class="gen-poster-initials">${esc(getInitials(entry.title))}</div>`}
+            <div class="gen-poster-title">${esc(entry.title)}</div>
+          </div>`;
+}
+
+function toast(msg, type = "info") {
+  const wrap = $("#toastContainer");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transform = "translateY(6px)";
+    el.style.transition = "all 0.2s";
+    setTimeout(() => el.remove(), 220);
+  }, 2800);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+
+function loadImageForCanvas(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+
+function openExternalUrlRaw(url) {
+  if (!url) return;
+  api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) }).catch(() => {
+    window.open(url, "_blank", "noopener,noreferrer");
+  });
+}
+
+function parseTimestampToSec(tsStr) {
+  const parts = tsStr.split(":").map((p) => parseInt(p, 10));
+  if (parts.some((n) => isNaN(n) || n < 0)) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return 0;
+}
+
+function buildYoutubeTimestampUrl(sourceUrl, seconds) {
+  if (!sourceUrl) return "";
+  try {
+    const u = new URL(sourceUrl);
+    u.searchParams.set("t", `${seconds}s`);
+    return u.toString();
+  } catch {
+    return `${sourceUrl}${sourceUrl.includes("?") ? "&" : "?"}t=${seconds}s`;
+  }
+}
+
+function renderTimestampNotesHtml(notes, sourceUrl) {
+  if (!notes) return "";
+  const escaped = esc(notes);
+  if (!sourceUrl) return escaped.replace(/\n/g, "<br/>");
+  return escaped
+    .replace(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/g, (match) => {
+      const secs = parseTimestampToSec(match);
+      const jumpUrl = buildYoutubeTimestampUrl(sourceUrl, secs);
+      return `<button type="button" class="ts-chip" data-yt-open="${esc(jumpUrl)}" title="${match} saniyesinde YouTube'da aç">⏱️ ${match} ↗</button>`;
+    })
+    .replace(/\n/g, "<br/>");
+}
+
+function parseTagsList(tagsStr) {
+  return String(tagsStr || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+function appendQuickTag(inputSel, tag) {
+  const inp = $(inputSel);
+  const current = parseTagsList(inp.value);
+  if (!current.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+    current.push(tag);
+    inp.value = current.join(", ");
+  }
+}
+
+function formatReleaseBadgeHtml(item) {
+  if (!item || !item.release_date) return "";
+  const src = item.release_source ? ` · ${esc(item.release_source)}` : "";
+  if (item.release_date_kind === "next_episode") {
+    const lbl = item.release_date_label ? `${esc(item.release_date_label)}: ` : "Sıradaki bölüm: ";
+    return `<span class="rel-date-badge next-ep">📺 ${lbl}${esc(formatDateTR(item.release_date))}${src}</span>`;
+  }
+  if (item.release_date_exact) {
+    return `<span class="rel-date-badge exact">📅 ${esc(formatDateTR(item.release_date))}${src}</span>`;
+  }
+  const approxLbl = item.release_date_label || formatDateTR(item.release_date);
+  return `<span class="rel-date-badge approx">📅 ~${esc(approxLbl)} (Tahmini)${src}</span>`;
+}
+
+function appendReleaseDateNote(textareaEl, item) {
+  if (!textareaEl || !item || !item.release_date) return;
+  let notePart = "";
+  if (item.release_date_kind === "next_episode" && item.release_date_label) {
+    notePart = item.release_date_label;
+  } else if (!item.release_date_exact && item.release_date_label) {
+    notePart = `Tahmini çıkış: ${item.release_date_label}`;
+  }
+  if (!notePart) return;
+  const cur = textareaEl.value.trim();
+  if (cur.toLowerCase().includes(notePart.toLowerCase())) return;
+  textareaEl.value = cur ? `${cur}\n${notePart}` : notePart;
+}
+
+
+export {
+  CATEGORIES,
+  CLASSIC_CATEGORIES,
+  STATUS_META,
+  PRIORITY_META,
+  getPriorityMeta,
+  MONTHS_TR,
+  DEFAULT_TIERS,
+  EXTRA_TIER_COLORS,
+  AWARD_TEMPLATES,
+  state,
+  $,
+  $$,
+  esc,
+  todayStr,
+  formatDateTR,
+  formatFlexibleReleaseTR,
+  calcDaysBetween,
+  entryYear,
+  formatNumber,
+  getStatusLabel,
+  getInitials,
+  hashTitle,
+  posterGradient,
+  resolveCoverSrc,
+  renderPosterHtml,
+  toast,
+  api,
+  loadImageForCanvas,
+  drawRoundedRect,
+  openExternalUrlRaw,
+  parseTimestampToSec,
+  buildYoutubeTimestampUrl,
+  renderTimestampNotesHtml,
+  parseTagsList,
+  appendQuickTag,
+  formatReleaseBadgeHtml,
+  appendReleaseDateNote,
+};

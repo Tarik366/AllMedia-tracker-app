@@ -22,6 +22,7 @@ Tamamen bilgisayarında yerel olarak çalışır, **ekstra paket kurulumu gerekt
 >>>>>>> ff46f80 (feat: add MAL sync, WebView2 desktop widget, custom search, vertical covers, episode heatmap, YouTube archive & GIF vault)
   - Seçilen kapaklar otomatik olarak yerel `data/covers/` klasörüne önbelleklenir.
   - PC'den resim seçme, `Ctrl+V` ile görsel yapıştırma veya URL girme desteği; kapak yoksa kategoriye özel otomatik afiş oluşturulur.
+- **Takvim & Yıllık Aktivite Isı Haritası (GitHub Tarzı):** 53 haftalık yeşil tüketim yoğunluğu ısı haritası (seri & en yoğun gün istatistikleriyle), interaktif aylık takvim, yaklaşan oyun/film/dizi/anime çıkışları için geri sayım hatırlatıcıları (çıkış günü tek tıkla kütüphaneye alma) + otomatik backlog ve bölüm yayın tarihi entegrasyonu.
 - **Bölüm Puanlama & Isı Haritası (SeriesGraph / IMDb Tarzı):** Diziler ve Animeler için sezon/bölüm bazlı renkli puan ısı haritası, ücretsiz kaynaklar (AniList / Jikan / TVMaze) veya opsiyonel **TMDB API Key** ile Türkçe bölüm isimleri, yayın tarihi, süre ve Filler/Recap etiketi çekme + paylaşılabilir **PNG Isı Haritası** indirme.
 - **YouTube Arşivi (16:9 Thumbnail & Zaman Damgaları):** YouTube linki yapıştırınca API key gerekmeden başlık, kanal adı ve HD 16:9 thumbnail'i yerel önbelleğe alma; 0–10 puanlama, etiketler, notlarda tıklanabilir `04:20` zaman damgaları ve Yıl Sonu Tier List / Ödüller desteği.
 - **GIF Kasası (Yerel Önbellek & Performans Modu):** PC'den `.gif`/`.webp` yükleme, `Ctrl+V` yapıştırma veya GIF/Tenor/Giphy URL'sini yerelde saklama; etiket/arama, tek tıkla kopyala/indir ve çok sayıda GIF'te CPU dostu **Üzerine Gelince Oynat (Performans Modu)**.
@@ -51,6 +52,29 @@ python app.py --mode app      # Masaüstü uygulama penceresi
 python app.py --mode browser  # Varsayılan tarayıcı sekmesi
 python app.py --mode server   # Sadece yerel sunucu (http://127.0.0.1:47821)
 python widget.py              # Masaüstü Widget (opsiyonel: pip install -r requirements-widget.txt)
+python -m unittest discover -s tests -v  # Otomatik test paketini çalıştır
+```
+
+---
+
+## 🧩 Proje Mimarisi (Modüler · Sıfır Build Aracı)
+
+```text
+├── app.py                   # İnce giriş noktası
+├── widget.py                # WebView2 çerçevesiz masaüstü widget başlatıcısı
+├── backend/
+│   ├── config.py            # Sabitler, yollar ve varsayılan ayarlar
+│   ├── db.py                # SQLite şeması, otomatik geçişler ve doğrulayıcılar
+│   ├── media_utils.py       # Görsel boyut tespiti, kapak/GIF önbelleği, YouTube oEmbed
+│   ├── router.py            # REST API yönlendirici ve statik dosya sunucusu
+│   ├── launcher.py          # Masaüstü pencere (--app) ve port yönetimi
+│   └── services/            # search.py, episodes.py, mal_sync.py, backup.py
+├── static/
+│   ├── index.html           # Ana uygulama kabuğu
+│   ├── css/                 # base.css, library.css, features.css, archive.css
+│   ├── js/                  # Yerel ES Modülleri (core, main, library, episodes, tierlist, awards, youtube, gifs, search_engines, settings, dashboard)
+│   └── widget.{html,css,js} # Masaüstü widget arayüzü
+└── tests/                   # Standart unittest uçtan uca test paketi
 ```
 
 ---
