@@ -40,6 +40,15 @@ def export_full_backup() -> dict[str, Any]:
                 if r["setting_key"] == "episode_settings" and isinstance(val, dict):
                     val = dict(val)
                     val["tmdb_api_key"] = ""
+                elif r["setting_key"] == "cover_settings" and isinstance(val, dict):
+                    val = dict(val)
+                    val["steamgriddb_api_key"] = ""
+                elif r["setting_key"] == "mal_api_settings" and isinstance(val, dict):
+                    val = dict(val)
+                    val["client_id"] = ""
+                    val["client_secret"] = ""
+                    val["access_token"] = ""
+                    val["refresh_token"] = ""
                 settings_map[r["setting_key"]] = val
             episodes_out = [
                 db.episode_row_to_dict(r)
@@ -316,6 +325,8 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                             cleaned = db.sanitize_widget_config(sval)
                         elif skey == "episode_settings":
                             cleaned = db.sanitize_episode_settings(sval)
+                        elif skey == "cover_settings":
+                            cleaned = db.sanitize_cover_settings(sval)
                         else:
                             continue
                     except ValueError:

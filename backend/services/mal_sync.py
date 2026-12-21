@@ -1,19 +1,42 @@
 # -*- coding: utf-8 -*-
-"""MyAnimeList (API Key gerektirmeden) XML/.xml.gz ve Public liste senkronizasyon servisi."""
+"""MyAnimeList senkronizasyon servisi: Resmi MAL API v2 (Client ID + OAuth2 PKCE 2 yönlü), Public liste ve XML/.xml.gz."""
 
 from __future__ import annotations
 
 import gzip
 import json
 import re
+import secrets
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any
 
-from .. import db, media_utils
+from .. import config, db, media_utils
+
+MAL_API_BASE = "https://api.myanimelist.net/v2"
+MAL_AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
+MAL_TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
+
+DEFAULT_MAL_API_SETTINGS: dict[str, Any] = {
+    "client_id": "",
+    "client_secret": "",
+    "access_token": "",
+    "refresh_token": "",
+    "token_expires_at": 0,
+    "oauth_username": "",
+    "auto_sync_on_start": False,
+    "include_synopsis": True,
+    "two_way_push_on_edit": False,
+}
+
+# In-memory PKCE state store for active local OAuth2 sessions
+_OAUTH_LOCK = threading.Lock()
+_OAUTH_PENDING: dict[str, dict[str, Any]] = {}
 
 
 def map_mal_status(raw_status: Any) -> str:
@@ -26,14 +49,544 @@ def map_mal_status(raw_status: Any) -> str:
         "completed": "completed",
         "3": "on_hold",
         "on-hold": "on_hold",
+        "on_hold": "on_hold",
         "on hold": "on_hold",
         "4": "dropped",
         "dropped": "dropped",
         "6": "planned",
         "plan to watch": "planned",
+        "plan_to_watch": "planned",
         "plan to read": "planned",
+        "plan_to_read": "planned",
     }.get(s, "planned")
 
+
+def reverse_mal_status(local_status: str, media_type: str) -> str:
+    st = str(local_status or "planned").strip().lower()
+    if media_type == "manga":
+        return {
+            "in_progress": "reading",
+            "completed": "completed",
+            "on_hold": "on_hold",
+            "dropped": "dropped",
+            "planned": "plan_to_read",
+        }.get(st, "plan_to_read")
+    return {
+        "in_progress": "watching",
+        "completed": "completed",
+        "on_hold": "on_hold",
+        "dropped": "dropped",
+        "planned": "plan_to_watch",
+    }.get(st, "plan_to_watch")
+
+
+# -------------------- MAL API Settings Helpers --------------------
+
+def sanitize_mal_api_settings(raw: Any, existing: dict[str, Any] | None = None) -> dict[str, Any]:
+    base = dict(DEFAULT_MAL_API_SETTINGS)
+    if isinstance(existing, dict):
+        base.update(existing)
+    if not isinstance(raw, dict):
+        return base
+
+    if "client_id" in raw:
+        cid = str(raw.get("client_id") or "").strip()[:128]
+        # Ignore masked placeholder if frontend didn't modify it
+        if not cid.startswith("••••"):
+            base["client_id"] = cid
+    if "client_secret" in raw:
+        cs = str(raw.get("client_secret") or "").strip()[:200]
+        if not cs.startswith("••••"):
+            base["client_secret"] = cs
+    if "access_token" in raw:
+        base["access_token"] = str(raw.get("access_token") or "").strip()[:2500]
+    if "refresh_token" in raw:
+        base["refresh_token"] = str(raw.get("refresh_token") or "").strip()[:2500]
+    if "token_expires_at" in raw:
+        try:
+            base["token_expires_at"] = max(0, int(raw.get("token_expires_at") or 0))
+        except (TypeError, ValueError):
+            pass
+    if "oauth_username" in raw:
+        base["oauth_username"] = str(raw.get("oauth_username") or "").strip()[:64]
+    if "auto_sync_on_start" in raw:
+        base["auto_sync_on_start"] = bool(raw.get("auto_sync_on_start"))
+    if "include_synopsis" in raw:
+        base["include_synopsis"] = bool(raw.get("include_synopsis"))
+    if "two_way_push_on_edit" in raw:
+        base["two_way_push_on_edit"] = bool(raw.get("two_way_push_on_edit"))
+    return base
+
+
+def load_mal_api_settings(conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    own_conn = conn is None
+    if own_conn:
+        with db.DB_LOCK:
+            c = db.get_db()
+            try:
+                return load_mal_api_settings(c)
+            finally:
+                c.close()
+    assert conn is not None
+    row = conn.execute("SELECT value_json FROM settings WHERE setting_key = 'mal_api_settings'").fetchone()
+    if not row:
+        return dict(DEFAULT_MAL_API_SETTINGS)
+    try:
+        return sanitize_mal_api_settings(json.loads(row["value_json"]))
+    except Exception:
+        return dict(DEFAULT_MAL_API_SETTINGS)
+
+
+def save_mal_api_settings(patch: dict[str, Any]) -> dict[str, Any]:
+    ts = db.now_iso()
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            prev = load_mal_api_settings(conn)
+            merged = sanitize_mal_api_settings(patch, existing=prev)
+            conn.execute(
+                """
+                INSERT INTO settings (setting_key, value_json, updated_at)
+                VALUES ('mal_api_settings', ?, ?)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (json.dumps(merged, ensure_ascii=False), ts),
+            )
+            conn.commit()
+            return merged
+        finally:
+            conn.close()
+
+
+def mask_mal_api_settings_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
+    cid = str(cfg.get("client_id") or "")
+    has_secret = bool(cfg.get("client_secret"))
+    return {
+        "has_client_id": bool(cid),
+        "client_id_preview": (f"••••{cid[-4:]}" if len(cid) > 6 else ("••••" if cid else "")),
+        "has_client_secret": has_secret,
+        "oauth_connected": bool(cfg.get("access_token")),
+        "oauth_username": str(cfg.get("oauth_username") or ""),
+        "auto_sync_on_start": bool(cfg.get("auto_sync_on_start")),
+        "include_synopsis": bool(cfg.get("include_synopsis", True)),
+        "two_way_push_on_edit": bool(cfg.get("two_way_push_on_edit")),
+        "redirect_uri": f"http://{config.DEFAULT_HOST}:{config.DEFAULT_PORT}/api/sync/mal/oauth/callback",
+    }
+
+
+# -------------------- Official MAL OAuth2 PKCE --------------------
+
+def _mal_http_json(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    form_data: dict[str, Any] | None = None,
+    timeout: float = 12.0,
+) -> dict[str, Any]:
+    req_headers = {"User-Agent": "MedyaGunlugu/2.0", "Accept": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    data_bytes = None
+    if form_data is not None:
+        clean_form = {k: str(v) for k, v in form_data.items() if v is not None and v != ""}
+        data_bytes = urllib.parse.urlencode(clean_form).encode("utf-8")
+        req_headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=data_bytes, headers=req_headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace"))
+
+
+def start_mal_oauth(redirect_uri: str = "") -> dict[str, Any]:
+    cfg = load_mal_api_settings()
+    client_id = str(cfg.get("client_id") or "").strip()
+    if not client_id:
+        raise ValueError("Önce MAL Client ID (API Key) girip kaydetmelisin.")
+
+    cb_uri = redirect_uri.strip() or f"http://{config.DEFAULT_HOST}:{config.DEFAULT_PORT}/api/sync/mal/oauth/callback"
+    state = secrets.token_urlsafe(24)
+    # MAL OAuth2 PKCE specifically uses code_challenge_method=plain (43..128 chars)
+    verifier = secrets.token_urlsafe(64)[:80]
+
+    with _OAUTH_LOCK:
+        # Clean stale sessions older than 15 minutes
+        now_t = time.time()
+        stale = [k for k, v in _OAUTH_PENDING.items() if now_t - v.get("created", 0) > 900]
+        for k in stale:
+            _OAUTH_PENDING.pop(k, None)
+        _OAUTH_PENDING[state] = {
+            "verifier": verifier,
+            "redirect_uri": cb_uri,
+            "created": now_t,
+        }
+
+    qs = urllib.parse.urlencode(
+        {
+            "response_type": "code",
+            "client_id": client_id,
+            "code_challenge": verifier,
+            "code_challenge_method": "plain",
+            "state": state,
+            "redirect_uri": cb_uri,
+        }
+    )
+    return {
+        "auth_url": f"{MAL_AUTH_URL}?{qs}",
+        "state": state,
+        "redirect_uri": cb_uri,
+    }
+
+
+def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
+    if not code or not state:
+        raise ValueError("MAL yetkilendirme kodu veya state parametresi eksik.")
+    with _OAUTH_LOCK:
+        pending = _OAUTH_PENDING.pop(state, None)
+    if not pending:
+        raise ValueError("OAuth oturumu zaman aşımına uğradı veya geçersiz. Lütfen tekrar 'MAL Hesabını Bağla'ya tıkla.")
+
+    cfg = load_mal_api_settings()
+    client_id = str(cfg.get("client_id") or "").strip()
+    client_secret = str(cfg.get("client_secret") or "").strip()
+    if not client_id:
+        raise ValueError("MAL Client ID bulunamadı.")
+
+    form = {
+        "client_id": client_id,
+        "grant_type": "authorization_code",
+        "code": code,
+        "code_verifier": pending["verifier"],
+        "redirect_uri": pending["redirect_uri"],
+    }
+    if client_secret:
+        form["client_secret"] = client_secret
+
+    try:
+        tok = _mal_http_json(MAL_TOKEN_URL, method="POST", form_data=form, timeout=12.0)
+    except urllib.error.HTTPError as exc:
+        body_err = exc.read(4096).decode("utf-8", errors="replace")
+        raise ValueError(f"MAL token alınamadı (HTTP {exc.code}): {body_err[:240]}") from exc
+
+    access_token = str(tok.get("access_token") or "").strip()
+    refresh_token = str(tok.get("refresh_token") or "").strip()
+    expires_in = int(tok.get("expires_in") or 3600)
+    if not access_token:
+        raise ValueError("MAL geçerli bir access_token döndürmedi.")
+
+    # Fetch @me username
+    oauth_user = ""
+    try:
+        me = _mal_http_json(f"{MAL_API_BASE}/users/@me", headers={"Authorization": f"Bearer {access_token}"})
+        oauth_user = str(me.get("name") or "").strip()
+    except Exception:
+        pass
+
+    save_mal_api_settings(
+        {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_expires_at": int(time.time()) + expires_in - 60,
+            "oauth_username": oauth_user,
+        }
+    )
+    if oauth_user:
+        save_mal_sync_meta(username=oauth_user, source="api_v2_oauth")
+
+    return {"ok": True, "username": oauth_user}
+
+
+def disconnect_mal_oauth() -> None:
+    save_mal_api_settings(
+        {
+            "access_token": "",
+            "refresh_token": "",
+            "token_expires_at": 0,
+            "oauth_username": "",
+            "two_way_push_on_edit": False,
+        }
+    )
+
+
+def _get_valid_oauth_access_token(cfg: dict[str, Any] | None = None) -> str:
+    c = cfg or load_mal_api_settings()
+    token = str(c.get("access_token") or "").strip()
+    if not token:
+        return ""
+    exp = int(c.get("token_expires_at") or 0)
+    if exp > 0 and time.time() >= exp:
+        ref = str(c.get("refresh_token") or "").strip()
+        cid = str(c.get("client_id") or "").strip()
+        csec = str(c.get("client_secret") or "").strip()
+        if ref and cid:
+            try:
+                form = {"client_id": cid, "grant_type": "refresh_token", "refresh_token": ref}
+                if csec:
+                    form["client_secret"] = csec
+                tok = _mal_http_json(MAL_TOKEN_URL, method="POST", form_data=form, timeout=10.0)
+                new_at = str(tok.get("access_token") or "").strip()
+                new_rt = str(tok.get("refresh_token") or ref).strip()
+                exp_in = int(tok.get("expires_in") or 3600)
+                if new_at:
+                    save_mal_api_settings(
+                        {
+                            "access_token": new_at,
+                            "refresh_token": new_rt,
+                            "token_expires_at": int(time.time()) + exp_in - 60,
+                        }
+                    )
+                    return new_at
+            except Exception:
+                pass
+    return token
+
+
+# -------------------- Official MAL API v2 Fetch & Parse --------------------
+
+def parse_mal_api_v2_node(row: dict[str, Any], media_type: str, include_synopsis: bool = True) -> dict[str, Any] | None:
+    """MAL API v2 animelist/mangalist yanıtındaki tek bir node + list_status öğesini yerel kayıt biçimine çevirir."""
+    node = row.get("node") or {}
+    ls = row.get("list_status") or {}
+    title = str(node.get("title") or "").strip()
+    if not title:
+        return None
+    mal_id = str(node.get("id") or "").strip()
+    pic = node.get("main_picture") or {}
+    cover = str(pic.get("large") or pic.get("medium") or "").strip()
+    rel_date = db.parse_flexible_release_date(node.get("start_date") or "")
+
+    synopsis = ""
+    if include_synopsis and node.get("synopsis"):
+        synopsis = str(node.get("synopsis") or "").strip()[:3000]
+
+    if media_type == "anime":
+        studios = ", ".join(
+            str(s.get("name") or "").strip()
+            for s in (node.get("studios") or [])
+            if isinstance(s, dict) and s.get("name")
+        )
+        return {
+            "title": title,
+            "category": "anime",
+            "status": map_mal_status(ls.get("status")),
+            "start_date": db.parse_flexible_date(ls.get("start_date")),
+            "end_date": db.parse_flexible_date(ls.get("finish_date")),
+            "release_date": rel_date,
+            "progress_current": float(ls.get("num_episodes_watched") or 0),
+            "progress_total": float(node.get("num_episodes") or 0),
+            "progress_unit": "bölüm",
+            "rating": min(10.0, float(ls.get("score") or 0)),
+            "platform_meta": studios or "MyAnimeList",
+            "notes": str(ls.get("comments") or "").strip(),
+            "synopsis": synopsis,
+            "cover_url": cover,
+            "external_id": f"mal:anime:{mal_id}" if mal_id else "",
+        }
+
+    authors_list: list[str] = []
+    for a in (node.get("authors") or []):
+        if not isinstance(a, dict):
+            continue
+        an = a.get("node") if isinstance(a.get("node"), dict) else a
+        full = f"{an.get('first_name') or ''} {an.get('last_name') or ''}".strip()
+        if full:
+            authors_list.append(full)
+    authors = ", ".join(dict.fromkeys(authors_list))
+
+    return {
+        "title": title,
+        "category": "manga",
+        "status": map_mal_status(ls.get("status")),
+        "start_date": db.parse_flexible_date(ls.get("start_date")),
+        "end_date": db.parse_flexible_date(ls.get("finish_date")),
+        "release_date": rel_date,
+        "progress_current": float(ls.get("num_chapters_read") or 0),
+        "progress_total": float(node.get("num_chapters") or 0),
+        "progress_unit": "bölüm",
+        "rating": min(10.0, float(ls.get("score") or 0)),
+        "platform_meta": authors or "MyAnimeList",
+        "notes": str(ls.get("comments") or "").strip(),
+        "synopsis": synopsis,
+        "cover_url": cover,
+        "external_id": f"mal:manga:{mal_id}" if mal_id else "",
+    }
+
+
+def fetch_mal_api_v2_list(
+    username: str,
+    media_type: str,
+    *,
+    client_id: str = "",
+    access_token: str = "",
+    include_synopsis: bool = True,
+) -> list[dict[str, Any]]:
+    if media_type not in ("anime", "manga"):
+        raise ValueError("Geçersiz liste türü.")
+
+    headers: dict[str, str] = {}
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+        target_user = "@me"
+    elif client_id:
+        headers["X-MAL-CLIENT-ID"] = client_id
+        user = username.strip()
+        if not re.match(r"^[A-Za-z0-9_-]{2,32}$", user):
+            raise ValueError("Geçersiz MAL kullanıcı adı (sadece harf, rakam, _ ve - kullanılabilir).")
+        target_user = urllib.parse.quote(user)
+    else:
+        raise ValueError("MAL API v2 için Client ID veya OAuth2 bağlantısı gereklidir.")
+
+    list_slug = "animelist" if media_type == "anime" else "mangalist"
+    if media_type == "anime":
+        fields = "list_status{status,score,num_episodes_watched,start_date,finish_date,comments},num_episodes,main_picture,start_date,studios"
+    else:
+        fields = "list_status{status,score,num_chapters_read,start_date,finish_date,comments},num_chapters,main_picture,start_date,authors{first_name,last_name}"
+    if include_synopsis:
+        fields += ",synopsis"
+
+    qs = urllib.parse.urlencode({"fields": fields, "limit": "1000", "nsfw": "true"})
+    next_url: str | None = f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs}"
+    items: list[dict[str, Any]] = []
+
+    for page_idx in range(10):
+        if not next_url:
+            break
+        try:
+            payload = _mal_http_json(next_url, headers=headers, timeout=12.0)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                raise ValueError("MAL API kimlik doğrulaması başarısız (Client ID geçersiz veya OAuth2 süresi dolmuş).") from exc
+            if exc.code in (403, 404):
+                raise ValueError(
+                    f"MAL API v2 üzerinden {media_type} listesine erişilemedi (kullanıcı bulunamadı veya liste Gizli/Private). "
+                    "Gizli listeler için OAuth2 ile hesabını bağlayabilir veya .xml.gz yükleyebilirsin."
+                ) from exc
+            raise ValueError(f"MAL API v2 hatası (HTTP {exc.code}).") from exc
+
+        for row in (payload.get("data") or []):
+            if not isinstance(row, dict):
+                continue
+            parsed = parse_mal_api_v2_node(row, media_type, include_synopsis=include_synopsis)
+            if parsed:
+                items.append(parsed)
+
+        next_url = str((payload.get("paging") or {}).get("next") or "").strip() or None
+        if next_url and page_idx < 9:
+            time.sleep(0.2)
+
+    return items
+
+
+# -------------------- 2-Way Push (App -> MAL API v2) --------------------
+
+def build_mal_push_form(entry: dict[str, Any], media_type: str) -> dict[str, Any]:
+    form: dict[str, Any] = {
+        "status": reverse_mal_status(entry.get("status") or "planned", media_type),
+        "score": max(0, min(10, int(round(float(entry.get("rating") or 0))))),
+    }
+    prog = max(0, int(round(float(entry.get("progress_current") or 0))))
+    if media_type == "manga":
+        form["num_chapters_read"] = prog
+    else:
+        form["num_watched_episodes"] = prog
+
+    sd = db.parse_flexible_date(entry.get("start_date"))
+    ed = db.parse_flexible_date(entry.get("end_date"))
+    if sd:
+        form["start_date"] = sd
+    if ed:
+        form["finish_date"] = ed
+    notes = str(entry.get("notes") or "").strip()
+    if notes:
+        form["comments"] = notes[:500]
+    return form
+
+
+def push_entry_to_mal(entry: dict[str, Any], access_token: str = "") -> dict[str, Any]:
+    ext = str(entry.get("external_id") or "").strip()
+    parts = ext.split(":")
+    if len(parts) != 3 or parts[0] != "mal" or parts[1] not in ("anime", "manga") or not parts[2].isdigit():
+        return {"pushed": False, "reason": "not_mal_linked"}
+
+    token = access_token or _get_valid_oauth_access_token()
+    if not token:
+        raise ValueError("MAL'a geri yazmak (2 yönlü senkron) için önce OAuth2 ile MAL hesabını bağlamalısın.")
+
+    media_type, mal_id = parts[1], parts[2]
+    form = build_mal_push_form(entry, media_type)
+    url = f"{MAL_API_BASE}/{media_type}/{mal_id}/my_list_status"
+    try:
+        res = _mal_http_json(
+            url,
+            method="PUT",
+            headers={"Authorization": f"Bearer {token}"},
+            form_data=form,
+            timeout=10.0,
+        )
+        return {"pushed": True, "mal_id": mal_id, "media_type": media_type, "response": res}
+    except urllib.error.HTTPError as exc:
+        err_txt = exc.read(1024).decode("utf-8", errors="replace")
+        raise ValueError(f"MAL'a gönderilemedi (HTTP {exc.code}): {err_txt[:180]}") from exc
+
+
+def push_linked_entries_to_mal(entry_id: int | None = None, limit: int = 50) -> dict[str, Any]:
+    token = _get_valid_oauth_access_token()
+    if not token:
+        raise ValueError("MAL'a değişiklik göndermek için önce OAuth2 ile MAL hesabını bağlamalısın.")
+
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            if entry_id is not None:
+                rows = conn.execute("SELECT * FROM entries WHERE id = ?", (int(entry_id),)).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM entries WHERE external_id LIKE 'mal:%' ORDER BY updated_at DESC LIMIT ?",
+                    (max(1, min(200, int(limit or 50))),),
+                ).fetchall()
+        finally:
+            conn.close()
+
+    entries = [db.row_to_dict(r) for r in rows]
+    pushed = 0
+    failed = 0
+    errors: list[str] = []
+    for ent in entries:
+        try:
+            r = push_entry_to_mal(ent, access_token=token)
+            if r.get("pushed"):
+                pushed += 1
+        except Exception as exc:
+            failed += 1
+            errors.append(f"{ent['title']}: {exc}")
+        if len(entries) > 1:
+            time.sleep(0.25)
+
+    if pushed > 0:
+        save_mal_sync_meta(source="api_v2_push")
+    return {"ok": True, "pushed": pushed, "failed": failed, "total": len(entries), "errors": errors[:5]}
+
+
+def maybe_auto_push_entry_async(entry: dict[str, Any]) -> None:
+    """2 yönlü otomatik gönderim açıksa güncellenen MAL kaydını arka planda (engel olmadan) MAL'a yollar."""
+    ext = str(entry.get("external_id") or "")
+    if not ext.startswith("mal:"):
+        return
+    cfg = load_mal_api_settings()
+    if not cfg.get("two_way_push_on_edit") or not cfg.get("access_token"):
+        return
+
+    def _worker() -> None:
+        try:
+            push_entry_to_mal(entry)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+# -------------------- Legacy Zero-API-Key XML & Public Fetchers --------------------
 
 def parse_mal_xml_bytes(raw_bytes: bytes) -> tuple[str, list[dict[str, Any]]]:
     if len(raw_bytes) > 25 * 1024 * 1024:
@@ -135,7 +688,7 @@ def fetch_mal_public_list(username: str, media_type: str) -> list[dict[str, Any]
             if exc.code in (400, 403, 404):
                 raise ValueError(
                     f"'{user}' için {media_type} listesine erişilemedi (kullanıcı bulunamadı veya liste Gizli/Private). "
-                    "Gizli listeler için MAL Export (.xml.gz) yüklemeyi kullanabilirsin."
+                    "Resmi MAL API v2 (OAuth2) veya MAL Export (.xml.gz) yüklemeyi kullanabilirsin."
                 ) from exc
             raise ValueError(f"MyAnimeList geçici hata verdi (HTTP {exc.code}).") from exc
 
@@ -146,7 +699,7 @@ def fetch_mal_public_list(username: str, media_type: str) -> list[dict[str, Any]
 
         if not isinstance(batch, list):
             if isinstance(batch, dict) and batch.get("errors"):
-                raise ValueError("MAL listesi gizli (Private) veya erişilemiyor. .xml.gz aktarımını deneyebilirsin.")
+                raise ValueError("MAL listesi gizli (Private) veya erişilemiyor. OAuth2 bağlantısını veya .xml.gz aktarımını deneyebilirsin.")
             break
         if not batch:
             break
@@ -208,6 +761,74 @@ def fetch_mal_public_list(username: str, media_type: str) -> list[dict[str, Any]
     return items
 
 
+def sync_mal_smart_pull(
+    username: str = "",
+    *,
+    include_anime: bool = True,
+    include_manga: bool = True,
+    mode: str = "smart",
+) -> dict[str, Any]:
+    """OAuth2 veya Client ID varsa resmi MAL API v2'yi, yoksa API'siz public yöntemi kullanarak senkronize eder."""
+    if not include_anime and not include_manga:
+        raise ValueError("En az Anime veya Manga seçili olmalı.")
+    if mode not in ("smart", "add_only"):
+        mode = "smart"
+
+    cfg = load_mal_api_settings()
+    access_token = _get_valid_oauth_access_token(cfg)
+    client_id = str(cfg.get("client_id") or "").strip()
+    include_synopsis = bool(cfg.get("include_synopsis", True))
+
+    effective_user = username.strip() or str(cfg.get("oauth_username") or "").strip()
+    if not access_token and not effective_user:
+        raise ValueError("MAL kullanıcı adını gir veya OAuth2 ile hesabını bağla.")
+
+    if access_token:
+        method_used = "api_v2_oauth"
+        method_label = "Resmi MAL API v2 (OAuth2)"
+    elif client_id:
+        method_used = "api_v2_client_id"
+        method_label = "Resmi MAL API v2 (Client ID)"
+    else:
+        method_used = "public_no_api"
+        method_label = "Public Liste (API'siz)"
+
+    all_items: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for mtype, enabled in (("anime", include_anime), ("manga", include_manga)):
+        if not enabled:
+            continue
+        try:
+            if access_token or client_id:
+                all_items.extend(
+                    fetch_mal_api_v2_list(
+                        effective_user,
+                        mtype,
+                        client_id=client_id,
+                        access_token=access_token,
+                        include_synopsis=include_synopsis,
+                    )
+                )
+            else:
+                all_items.extend(fetch_mal_public_list(effective_user, mtype))
+        except ValueError as exc:
+            warnings.append(str(exc))
+
+    if not all_items and warnings:
+        raise ValueError(" | ".join(warnings))
+
+    stats = sync_external_items(all_items, mode=mode)
+    save_mal_sync_meta(username=effective_user, source=method_used)
+    return {
+        "ok": True,
+        "username": effective_user,
+        "method": method_used,
+        "method_label": method_label,
+        "warnings": warnings,
+        **stats,
+    }
+
+
 def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dict[str, int]:
     ts = db.now_iso()
     added = updated = skipped = 0
@@ -216,7 +837,11 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
         conn = db.get_db()
         try:
             existing_rows = conn.execute(
-                "SELECT id, title, category, external_id, notes, cover_url, start_date, end_date, rating, progress_total, platform_meta FROM entries"
+                """
+                SELECT id, title, category, external_id, notes, cover_url, start_date, end_date,
+                       rating, progress_total, platform_meta, release_date, synopsis
+                FROM entries
+                """
             ).fetchall()
 
             by_ext_id: dict[str, sqlite3.Row] = {}
@@ -245,8 +870,9 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                             title, category, status, start_date, end_date,
                             progress_current, progress_total, progress_unit,
                             rating, platform_meta, notes, cover_url, favorite,
-                            external_id, source_url, tags, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            external_id, source_url, tags, priority, synopsis, release_date,
+                            created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             clean["title"],
@@ -265,12 +891,19 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                             ext_id,
                             clean.get("source_url", ""),
                             clean.get("tags", ""),
+                            clean.get("priority", "medium"),
+                            clean.get("synopsis", ""),
+                            clean.get("release_date", ""),
                             ts,
                             ts,
                         ),
                     )
                     new_row = conn.execute(
-                        "SELECT id, title, category, external_id, notes, cover_url, start_date, end_date, rating, progress_total, platform_meta FROM entries WHERE id = ?",
+                        """
+                        SELECT id, title, category, external_id, notes, cover_url, start_date, end_date,
+                               rating, progress_total, platform_meta, release_date, synopsis
+                        FROM entries WHERE id = ?
+                        """,
                         (cur.lastrowid,),
                     ).fetchone()
                     if ext_id:
@@ -294,6 +927,8 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                             notes = ?,
                             cover_url = ?,
                             external_id = ?,
+                            release_date = ?,
+                            synopsis = ?,
                             updated_at = ?
                         WHERE id = ?
                         """,
@@ -308,6 +943,8 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                             match["notes"] or clean["notes"],
                             match["cover_url"] or clean["cover_url"],
                             ext_id or (match["external_id"] or ""),
+                            match["release_date"] or clean.get("release_date", ""),
+                            match["synopsis"] or clean.get("synopsis", ""),
                             ts,
                             match["id"],
                         ),
@@ -354,18 +991,21 @@ def get_mal_status() -> dict[str, Any]:
         try:
             row = conn.execute("SELECT value_json FROM settings WHERE setting_key = 'mal_sync'").fetchone()
             meta = json.loads(row["value_json"]) if row else {}
+            api_cfg = load_mal_api_settings(conn)
             linked = conn.execute("SELECT COUNT(*) FROM entries WHERE external_id LIKE 'mal:%'").fetchone()[0]
             missing_covers = conn.execute(
                 "SELECT COUNT(*) FROM entries WHERE external_id LIKE 'mal:%' AND (cover_url IS NULL OR cover_url = '')"
             ).fetchone()[0]
         finally:
             conn.close()
+    masked = mask_mal_api_settings_for_ui(api_cfg)
     return {
-        "username": meta.get("username", ""),
+        "username": meta.get("username") or masked["oauth_username"],
         "last_sync": meta.get("last_sync", ""),
         "last_source": meta.get("last_source", ""),
         "linked_count": int(linked),
         "missing_covers": int(missing_covers),
+        "api": masked,
     }
 
 
@@ -403,7 +1043,8 @@ def fill_mal_covers(limit: int = 12) -> dict[str, Any]:
             )
             if cover:
                 try:
-                    cover = media_utils.cache_remote_cover(cover)
+                    cached = media_utils.cache_remote_cover(cover, prefer_vertical=True)
+                    cover = cached.get("cover_url") or cover
                 except Exception:
                     pass
                 with db.DB_LOCK:

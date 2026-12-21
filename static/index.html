@@ -595,18 +595,50 @@
           <div class="panel-header">
             <div>
               <h2>🌸 MyAnimeList Senkronizasyon &amp; Aktarım</h2>
-              <p class="panel-sub">API key veya şifre gerekmez. Büyük Anime/Manga listeni saniyeler içinde aktar; tekrar çalıştırdığında çift kayıt yapmadan günceller.</p>
+              <p class="panel-sub">Resmi <strong>MAL API v2</strong> (Client ID + opsiyonel OAuth2 2 yönlü senkronizasyon) veya API Key'siz hızlı çekim &amp; <code>.xml.gz</code> aktarım — hepsi bir arada.</p>
             </div>
             <div class="mal-meta-pill" id="malStatusBadge">Hazır</div>
           </div>
 
+          <!-- Official MAL API v2 & Optional OAuth2 Card -->
+          <div class="mal-api-box">
+            <div class="mal-api-head">
+              <h3>🔑 Resmi MAL API v2 &amp; OAuth2 (Önerilen)</h3>
+              <span class="mal-api-mode-tag" id="malApiModeTag">API Key girilmedi (API'siz mod aktif)</span>
+            </div>
+            <p class="panel-sub" style="margin-bottom:8px">Sadece <strong>Client ID</strong> girersen resmi MAL API v2 ile kapak, çıkış tarihi, stüdyo ve özetler anında çekilir. İstersen <strong>OAuth2</strong> ile hesabını bağlayıp gizli listeleri okuyabilir ve değişikliklerini MAL'a geri gönderebilirsin (tüm anahtarlar yedeklerde gizlenir).</p>
+            <div class="mal-api-inputs">
+              <input type="password" id="malApiClientId" class="text-input text-sm grow" placeholder="MAL Client ID (API Key)..." autocomplete="off" />
+              <input type="password" id="malApiClientSecret" class="text-input text-sm grow" placeholder="Client Secret (Opsiyonel)..." autocomplete="off" />
+              <button type="button" class="btn-primary btn-sm" id="btnSaveMalApi">💾 Kaydet</button>
+              <button type="button" class="btn-ghost btn-sm" id="btnOpenMalApiConsole">MAL API Konsolu ↗</button>
+            </div>
+            <div class="mal-api-opts">
+              <label class="w-inline-check"><input type="checkbox" id="malApiIncSynopsis" checked /> <span>📖 Hikaye özetlerini (synopsis) çek</span></label>
+              <label class="w-inline-check"><input type="checkbox" id="malApiAutoStart" /> <span>🔄 Uygulama açılışında otomatik senkronize et</span></label>
+              <label class="w-inline-check" id="malTwoWayLabel" title="OAuth2 bağlıyken yerel düzenlemeleri otomatik MAL'a gönder"><input type="checkbox" id="malApiTwoWay" disabled /> <span>⬆️ Düzenlemeleri otomatik MAL'a gönder (2 Yönlü)</span></label>
+            </div>
+            <div class="mal-oauth-bar">
+              <div class="mal-oauth-redirect">
+                <span>Redirect URI:</span>
+                <code id="malRedirectUriCode">http://127.0.0.1:47821/api/sync/mal/oauth/callback</code>
+                <button type="button" class="btn-ghost btn-xs" id="btnCopyMalRedirect" title="Redirect URI kopyala">📋</button>
+              </div>
+              <div class="mal-oauth-actions">
+                <button type="button" class="btn-secondary btn-xs" id="btnMalOauthConnect">🔐 MAL Hesabını Bağla (OAuth2)</button>
+                <button type="button" class="btn-secondary btn-xs" id="btnMalPushAll" style="display:none" title="Yerel MAL kayıtlarını MyAnimeList'e gönder">⬆️ Değişiklikleri MAL'a Gönder</button>
+                <button type="button" class="btn-danger-outline btn-xs" id="btnMalOauthDisconnect" style="display:none">Bağlantıyı Kes</button>
+              </div>
+            </div>
+          </div>
+
           <div class="mal-sync-grid">
-            <!-- Method 1: Public Username -->
+            <!-- Method 1: API v2 or Public Username -->
             <div class="mal-card">
-              <h3>👤 Kullanıcı Adıyla Çek (Public Listeler)</h3>
-              <p class="panel-sub">MAL listesi herkese açıksa doğrudan kullanıcı adınla tüm kayıtları ve dikey kapaklarını çek.</p>
+              <h3>👤 Kullanıcı Adıyla Çek <small id="malPullEngineHint" style="color:var(--text-dim);font-weight:500">(Client ID varsa API v2, yoksa API'siz)</small></h3>
+              <p class="panel-sub">Client ID veya OAuth2 bağlıysa resmi MAL API v2'den, değilse herkese açık listeden tüm Anime/Manga kayıtlarını çeker.</p>
               <form id="malUsernameForm" class="mal-form">
-                <input type="text" id="malUsernameInput" class="text-input" placeholder="MAL Kullanıcı Adı (örn: Tarik366)" autocomplete="off" />
+                <input type="text" id="malUsernameInput" class="text-input" placeholder="MAL Kullanıcı Adı (OAuth2 bağlıysa boş bırakabilirsin)" autocomplete="off" />
                 <div class="mal-checks">
                   <label class="w-inline-check"><input type="checkbox" id="malIncAnime" checked /> <span>🌸 Anime</span></label>
                   <label class="w-inline-check"><input type="checkbox" id="malIncManga" checked /> <span>🗯️ Manga</span></label>
@@ -622,7 +654,7 @@
             <!-- Method 2: Official XML / .xml.gz -->
             <div class="mal-card">
               <h3>📄 MAL Export Dosyası Yükle (<code>.xml</code> / <code>.xml.gz</code>)</h3>
-              <p class="panel-sub">Listen gizliyse (Private) veya çevrimdışı/garanti aktarım istiyorsan MAL'dan indirdiğin export dosyasını seç.</p>
+              <p class="panel-sub">API kurulumu yapmadan gizli listeni veya çevrimdışı yedeğini aktarmak için MAL'dan indirdiğin export dosyasını seç.</p>
               <div class="mal-xml-actions">
                 <label class="btn-secondary btn-sm file-btn" id="lblMalXmlUpload">
                   📂 .xml veya .xml.gz Seç
@@ -688,6 +720,21 @@
           </div>
 
           <div class="panel">
+            <h2>🖼️ Dikey Kapak Motoru &amp; Opsiyonel SteamGridDB</h2>
+            <p class="panel-sub">Oyunlar için Steam'in yeni hash'li <code>library_capsule_2x</code> dikey afişleri otomatik çekilir. İstersen konsol/özel 600×900 afişler için ücretsiz <strong>SteamGridDB API Key</strong> ekleyebilir veya mevcut yatay kapakları tek tıkla dikeye yükseltebilirsin.</p>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px" id="coverAuditText">Kapaklar taranıyor...</div>
+            <div class="settings-actions" style="margin-bottom:10px">
+              <button type="button" class="btn-primary btn-sm" id="btnUpgradeVerticalCovers">🖼️ Yatay / Eksik Kapakları Dikeye Yükselt</button>
+            </div>
+            <div class="mal-result-banner" id="coverUpgradeResult" style="display:none;margin-bottom:10px"></div>
+            <div class="ep-tmdb-row">
+              <input type="password" id="setSgdbKey" class="text-input text-sm grow" placeholder="Opsiyonel SteamGridDB API Key (yedeklerde gizlenir)..." autocomplete="off" />
+              <button type="button" class="btn-secondary btn-sm" id="btnSaveCoverSettings">💾 Kaydet</button>
+              <button type="button" class="btn-ghost btn-sm" id="btnOpenSgdbPage">SteamGridDB ↗</button>
+            </div>
+          </div>
+
+          <div class="panel">
             <h2>📅 Eksik Çıkış Tarihlerini Toplu Çek</h2>
             <p class="panel-sub">Arşivindeki tüm oyun, film, dizi, anime, manga ve kitapların genel çıkış tarihlerini (tam tarih veya yıl) internetten tek tıkla doldur.</p>
             <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px" id="missingReleaseDatesText">Kontrol ediliyor...</div>
@@ -749,6 +796,13 @@
             <button type="button" class="btn-secondary" id="btnOnlineSearch">🌐 İnternetten Bul</button>
           </div>
           <div class="online-results" id="onlineResults"></div>
+          <div class="alt-covers-panel" id="altCoversPanel" style="display:none">
+            <div class="alt-covers-head">
+              <span id="altCoversTitle">🎨 Alternatif Dikey Kapaklar</span>
+              <button type="button" class="btn-ghost btn-xs" id="btnCloseAltCovers">✕ Kapat</button>
+            </div>
+            <div class="alt-covers-grid" id="altCoversGrid"></div>
+          </div>
         </div>
 
         <div class="modal-two-col">
@@ -767,6 +821,9 @@
                 🖼️ PC'den Görsel Seç
                 <input type="file" id="fCoverFile" accept="image/*" hidden />
               </label>
+              <button type="button" class="btn-secondary btn-sm full-w" id="btnAltCovers" title="Steam 2x, SteamGridDB, Wikipedia ve diğer kaynaklardan alternatif dikey kapak seç">
+                🎨 Alternatif Kapak Seç
+              </button>
               <input type="text" id="fCoverUrl" class="text-input text-sm" placeholder="veya görsel URL yapıştır..." />
               <button type="button" class="btn-ghost btn-xs" id="btnClearCover">Kapağı Kaldır</button>
             </div>

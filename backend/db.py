@@ -583,3 +583,23 @@ def load_episode_settings(conn: sqlite3.Connection) -> dict[str, Any]:
         return sanitize_episode_settings(json.loads(row["value_json"]))
     except Exception:
         return dict(config.DEFAULT_EPISODE_SETTINGS)
+
+
+def sanitize_cover_settings(raw: Any) -> dict[str, Any]:
+    cfg = dict(config.DEFAULT_COVER_SETTINGS)
+    if not isinstance(raw, dict):
+        return cfg
+    cfg["steamgriddb_api_key"] = str(raw.get("steamgriddb_api_key") or "").strip()[:300]
+    return cfg
+
+
+def load_cover_settings(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT value_json FROM settings WHERE setting_key = 'cover_settings'"
+    ).fetchone()
+    if not row:
+        return dict(config.DEFAULT_COVER_SETTINGS)
+    try:
+        return sanitize_cover_settings(json.loads(row["value_json"]))
+    except Exception:
+        return dict(config.DEFAULT_COVER_SETTINGS)

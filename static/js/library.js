@@ -424,6 +424,8 @@ function openEntryModal(entry = null, defaultCat = null) {
   lastOnlinePickedItem = null;
   $("#entryForm").reset();
   $("#onlineResults").innerHTML = "";
+  if ($("#altCoversPanel")) $("#altCoversPanel").style.display = "none";
+  if ($("#altCoversGrid")) $("#altCoversGrid").innerHTML = "";
   $("#onlineSearchInput").value = "";
   $("#fProgUnit").dataset.userEdited = "";
 
@@ -669,6 +671,77 @@ async function handleOnlineSearch() {
   }
 }
 
+async function handleAlternativeCoversSearch() {
+  const title = $("#fTitle").value.trim() || $("#onlineSearchInput").value.trim();
+  if (!title) {
+    toast("Alternatif kapak aramak için önce bir isim yaz.", "error");
+    $("#fTitle").focus();
+    return;
+  }
+  const btn = $("#btnAltCovers");
+  const panel = $("#altCoversPanel");
+  const grid = $("#altCoversGrid");
+  const titleEl = $("#altCoversTitle");
+  if (!panel || !grid) return;
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Kapaklar aranıyor...";
+  panel.style.display = "flex";
+  titleEl.textContent = `🎨 "${title}" için alternatif dikey kapaklar...`;
+  grid.innerHTML = `<div style="grid-column:1/-1;color:var(--text-muted);font-size:12px;padding:6px">Steam 2x, SteamGridDB, Wikipedia ve diğer kaynaklar taranıyor...</div>`;
+
+  try {
+    const res = await api("/api/covers/alternatives", {
+      method: "POST",
+      body: JSON.stringify({ category: state.modalCategory, title }),
+    });
+    const list = res.covers || [];
+    if (!list.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1;color:var(--text-muted);font-size:12px;padding:6px">Alternatif kapak bulunamadı.</div>`;
+      return;
+    }
+    titleEl.textContent = `🎨 "${title}" — ${list.length} kapak bulundu (tıklayıp seç)`;
+    grid.innerHTML = list.map((c, idx) => `
+      <button type="button" class="alt-cover-card" data-alt-cidx="${idx}" title="${esc(c.label || c.source)}">
+        <div class="alt-cover-thumb">
+          <img src="${esc(resolveCoverSrc(c.url))}" alt="" loading="lazy" />
+          <span class="ori-badge ${c.orientation === "vertical" ? "ori-v" : "ori-h"}">${c.orientation === "vertical" ? "Dikey ✓" : "Yatay"}</span>
+        </div>
+        <div class="alt-cover-src">${esc(c.source || "")}</div>
+      </button>
+    `).join("");
+
+    grid.querySelectorAll("[data-alt-cidx]").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const picked = list[Number(el.dataset.altCidx)];
+        if (!picked) return;
+        toast("Kapak yerel önbelleğe kaydediliyor...", "info");
+        try {
+          const cached = await api("/api/covers/cache", {
+            method: "POST",
+            body: JSON.stringify({
+              url: picked.url,
+              prefer_vertical: picked.orientation === "vertical",
+            }),
+          });
+          $("#fCoverUrl").value = cached.cover_url;
+          updateCoverPreview(cached.cover_url);
+          toast(cached.orientation === "vertical" ? "Yeni dikey kapak seçildi ✓" : "Kapak seçildi ✓", "success");
+        } catch {
+          $("#fCoverUrl").value = picked.url;
+          updateCoverPreview(picked.url);
+        }
+        panel.style.display = "none";
+      });
+    });
+  } catch (err) {
+    grid.innerHTML = `<div style="grid-column:1/-1;color:#fda4af;font-size:12px;padding:6px">Hata: ${esc(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🎨 Alternatif Kapak Seç";
+  }
+}
+
 async function uploadCoverFile(file) {
   if (!file || !file.type.startsWith("image/")) {
     toast("Lütfen geçerli bir görsel dosyası seç.", "error");
@@ -824,6 +897,11 @@ export function bindLibraryEvents() {
   });
 
   // Allow pasting screenshot/image directly while Entry or GIF modal is open!
+
+  $("#btnAltCovers")?.addEventListener("click", handleAlternativeCoversSearch);
+  $("#btnCloseAltCovers")?.addEventListener("click", () => {
+    if ($("#altCoversPanel")) $("#altCoversPanel").style.display = "none";
+  });
 
   $("#btnOnlineSearch").addEventListener("click", handleOnlineSearch);
   $("#onlineSearchInput").addEventListener("keydown", (ev) => {

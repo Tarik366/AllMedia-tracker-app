@@ -446,6 +446,132 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         exp = json.loads(exp_raw)
         self.assertTrue(any(e.get("title") == "Dune" and e.get("release_date") == "1965" for e in exp["entries"]))
 
+    def test_11_steam_hashed_assets_sgdb_redaction_and_cover_audit(self) -> None:
+        from backend.services import search as search_svc
+
+        # Verify Steam hashed library_capsule_2x & library_capsule URL resolution
+        urls = search_svc.build_steam_asset_urls(
+            2288340,
+            {
+                "asset_url_format": "steam/apps/2288340/${FILENAME}",
+                "library_capsule": "a1fb5685d2c140309d5549af1ddc725a7114d889/library_capsule.jpg",
+                "library_capsule_2x": "a1fb5685d2c140309d5549af1ddc725a7114d889/library_capsule_2x.jpg",
+                "header": "13dea8084135fd130605b78189c82e39bf944c35/header.jpg",
+            },
+        )
+        self.assertEqual(
+            urls["vertical"][0],
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2288340/a1fb5685d2c140309d5549af1ddc725a7114d889/library_capsule_2x.jpg",
+        )
+        self.assertEqual(
+            urls["vertical"][1],
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2288340/a1fb5685d2c140309d5549af1ddc725a7114d889/library_capsule.jpg",
+        )
+        self.assertIn("header.jpg", urls["horizontal"][0])
+
+        # SteamGridDB key saved locally, redacted on JSON backup export
+        st, _, raw = self.req("PUT", "/api/settings/covers", {"settings": {"steamgriddb_api_key": "sgdb_secret_123"}})
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw)["has_steamgriddb_key"])
+
+        _, _, exp_raw = self.req("GET", "/api/export")
+        exp = json.loads(exp_raw)
+        self.assertEqual(exp["settings"]["cover_settings"]["steamgriddb_api_key"], "")
+
+        # Local cover audit detects vertical, horizontal, and missing covers accurately
+        v_path = config.COVERS_DIR / "audit_vert.png"
+        h_path = config.COVERS_DIR / "audit_horiz.jpg"
+        v_path.write_bytes(make_png(600, 900))
+        h_path.write_bytes(make_jpeg(460, 215))
+
+        self.req("POST", "/api/entries", {"title": "Audit Vert", "category": "game", "cover_url": "/api/covers/audit_vert.png"})
+        self.req("POST", "/api/entries", {"title": "Audit Horiz", "category": "game", "cover_url": "/api/covers/audit_horiz.jpg"})
+        self.req("POST", "/api/entries", {"title": "Audit Missing", "category": "game", "cover_url": ""})
+
+        st, _, aud_raw = self.req("GET", "/api/covers/audit")
+        self.assertEqual(st, 200)
+        aud = json.loads(aud_raw)
+        self.assertGreaterEqual(aud["vertical"], 1)
+        self.assertGreaterEqual(aud["horizontal"], 1)
+        self.assertGreaterEqual(aud["missing"], 1)
+        self.assertTrue(any(u["title"] == "Audit Horiz" and u["reason"] == "horizontal" for u in aud["upgradeable"]))
+
+    def test_12_mal_api_v2_oauth_pkce_push_and_redaction(self) -> None:
+        from backend.services import mal_sync
+
+        # Save Client ID & Secret via API
+        st, _, raw = self.req("PUT", "/api/settings/mal-api", {
+            "settings": {
+                "client_id": "my_test_mal_client_id_7890",
+                "client_secret": "my_secret_mal_999",
+                "auto_sync_on_start": True,
+                "include_synopsis": True,
+            }
+        })
+        self.assertEqual(st, 200)
+        api_ui = json.loads(raw)["api"]
+        self.assertTrue(api_ui["has_client_id"])
+        self.assertEqual(api_ui["client_id_preview"], "••••7890")
+        self.assertNotIn("my_test_mal_client_id_7890", raw.decode("utf-8"))
+        self.assertNotIn("my_secret_mal_999", raw.decode("utf-8"))
+
+        # Export redacts all MAL credentials & tokens
+        _, _, exp_raw = self.req("GET", "/api/export")
+        exp = json.loads(exp_raw)
+        mal_exp = exp["settings"]["mal_api_settings"]
+        self.assertEqual(mal_exp["client_id"], "")
+        self.assertEqual(mal_exp["client_secret"], "")
+        self.assertEqual(mal_exp["access_token"], "")
+        self.assertEqual(mal_exp["refresh_token"], "")
+
+        # OAuth2 PKCE start builds valid plain challenge URL
+        st, _, raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+        self.assertEqual(st, 200)
+        oauth_data = json.loads(raw)
+        self.assertIn("https://myanimelist.net/v1/oauth2/authorize?", oauth_data["auth_url"])
+        self.assertIn("code_challenge_method=plain", oauth_data["auth_url"])
+        self.assertIn("my_test_mal_client_id_7890", oauth_data["auth_url"])
+
+        # Rich MAL API v2 node parser (anime & manga)
+        anime_parsed = mal_sync.parse_mal_api_v2_node(
+            {
+                "node": {
+                    "id": 52991,
+                    "title": "Sousou no Frieren",
+                    "main_picture": {"large": "https://cdn.myanimelist.net/images/anime/1015/138006l.jpg"},
+                    "num_episodes": 28,
+                    "start_date": "2023-09-29",
+                    "studios": [{"name": "Madhouse"}],
+                    "synopsis": "After a ten-year quest...",
+                },
+                "list_status": {
+                    "status": "watching",
+                    "score": 10,
+                    "num_episodes_watched": 20,
+                    "start_date": "2026-01-05",
+                    "comments": "Masterpiece",
+                },
+            },
+            "anime",
+            include_synopsis=True,
+        )
+        self.assertEqual(anime_parsed["external_id"], "mal:anime:52991")
+        self.assertEqual(anime_parsed["release_date"], "2023-09-29")
+        self.assertEqual(anime_parsed["platform_meta"], "Madhouse")
+        self.assertEqual(anime_parsed["synopsis"], "After a ten-year quest...")
+        self.assertEqual(anime_parsed["status"], "in_progress")
+
+        # Reverse 2-way push payload builder
+        push_anime = mal_sync.build_mal_push_form(anime_parsed, "anime")
+        self.assertEqual(push_anime["status"], "watching")
+        self.assertEqual(push_anime["score"], 10)
+        self.assertEqual(push_anime["num_watched_episodes"], 20)
+
+        push_manga = mal_sync.build_mal_push_form({"status": "planned", "rating": 8.5, "progress_current": 12}, "manga")
+        self.assertEqual(push_manga["status"], "plan_to_read")
+        self.assertEqual(push_manga["score"], 8)
+        self.assertEqual(push_manga["num_chapters_read"], 12)
+
 
 if __name__ == "__main__":
     unittest.main()

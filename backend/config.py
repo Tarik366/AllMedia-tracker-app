@@ -91,6 +91,10 @@ DEFAULT_EPISODE_SETTINGS = {
     "tmdb_language": "tr-TR",
 }
 
+DEFAULT_COVER_SETTINGS = {
+    "steamgriddb_api_key": "",
+}
+
 
 def default_unit_for_category(category: str) -> str:
     return {

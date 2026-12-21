@@ -12,7 +12,7 @@ import urllib.request
 from datetime import date, datetime, timezone
 from typing import Any
 
-from .. import db, media_utils
+from .. import config, db, media_utils
 from .episodes import _fetch_tmdb_json
 
 TR_MONTH_NAMES = {
@@ -738,6 +738,150 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
     return out
 
 
+def _load_optional_steamgriddb_key() -> str:
+    try:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                cfg = db.load_cover_settings(conn)
+            finally:
+                conn.close()
+        return str(cfg.get("steamgriddb_api_key") or "").strip()
+    except Exception:
+        return ""
+
+
+def build_steam_asset_urls(appid: int, assets: dict[str, Any]) -> dict[str, list[str]]:
+    """Steam IStoreBrowseService assets sözlüğünden hash'li dikey ve yatay CDN URL'lerini üretir."""
+    fmt = str((assets or {}).get("asset_url_format") or f"steam/apps/{appid}/${{FILENAME}}").strip()
+    if "${FILENAME}" not in fmt:
+        fmt = f"steam/apps/{appid}/${{FILENAME}}"
+    base = "https://shared.fastly.steamstatic.com/store_item_assets/"
+    verticals: list[str] = []
+    horizontals: list[str] = []
+
+    def _mk(fname: Any) -> str:
+        f = str(fname or "").strip().lstrip("/")
+        if not f:
+            return ""
+        if f.startswith("http://") or f.startswith("https://"):
+            return f
+        return base + fmt.replace("${FILENAME}", f).lstrip("/")
+
+    for key in ("library_capsule_2x", "library_capsule"):
+        u = _mk((assets or {}).get(key))
+        if u and u not in verticals:
+            verticals.append(u)
+
+    for key in ("header_2x", "header", "main_capsule_2x", "main_capsule"):
+        u = _mk((assets or {}).get(key))
+        if u and u not in horizontals:
+            horizontals.append(u)
+
+    return {"vertical": verticals, "horizontal": horizontals}
+
+
+def _fetch_steam_store_browse_batch(appids: list[int]) -> dict[int, dict[str, Any]]:
+    """Tek istekle tüm Steam appid'leri için yeni hash'li library_capsule_2x, çıkış tarihi ve özet çeker (API key gerekmez)."""
+    clean_ids = [int(a) for a in dict.fromkeys(appids) if a][:10]
+    if not clean_ids:
+        return {}
+    try:
+        inp = {
+            "ids": [{"appid": a} for a in clean_ids],
+            "context": {"language": "english", "country_code": "US"},
+            "data_request": {
+                "include_assets": True,
+                "include_release": True,
+                "include_basic_info": True,
+            },
+        }
+        qs = urllib.parse.urlencode({"input_json": json.dumps(inp, separators=(",", ":"))})
+        raw, _ = media_utils.fetch_url_bytes(
+            f"https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?{qs}",
+            timeout=5.0,
+        )
+        items = ((json.loads(raw.decode("utf-8", errors="replace")).get("response") or {}).get("store_items") or [])
+        out: dict[int, dict[str, Any]] = {}
+        for it in items:
+            aid = it.get("appid")
+            if not isinstance(aid, int):
+                continue
+            urls = build_steam_asset_urls(aid, it.get("assets") or {})
+            rel = empty_release_info()
+            r_obj = it.get("release") or {}
+            custom_msg = str(r_obj.get("custom_release_date_message") or "").strip()
+            ts_rel = r_obj.get("steam_release_date")
+            if custom_msg:
+                rel = parse_release_date_info(custom_msg, source="Steam")
+            elif isinstance(ts_rel, int) and ts_rel > 0:
+                try:
+                    dt_str = datetime.fromtimestamp(ts_rel, tz=timezone.utc).date().isoformat()
+                    rel = parse_release_date_info(dt_str, source="Steam")
+                except Exception:
+                    pass
+            desc = clean_synopsis_text((it.get("basic_info") or {}).get("short_description") or "")
+            out[aid] = {
+                "vertical_urls": urls["vertical"],
+                "horizontal_urls": urls["horizontal"],
+                "release": rel,
+                "synopsis": desc,
+            }
+        return out
+    except Exception:
+        return {}
+
+
+def _fetch_steamgriddb_vertical_covers(
+    title: str,
+    steam_appid: int | None = None,
+    api_key: str = "",
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Opsiyonel SteamGridDB API Key varsa 600x900 dikey oyun kapaklarını çeker."""
+    key = (api_key or _load_optional_steamgriddb_key()).strip()
+    if not key:
+        return []
+    headers = {"Authorization": f"Bearer {key}", "User-Agent": "MedyaGunlugu/2.0"}
+
+    def _sgdb_get(path: str) -> dict[str, Any]:
+        req = urllib.request.Request(f"https://www.steamgriddb.com/api/v2{path}", headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            return json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace"))
+
+    grids: list[dict[str, Any]] = []
+    try:
+        if steam_appid:
+            data = _sgdb_get(f"/grids/steam/{int(steam_appid)}?dimensions=600x900&limit={limit}")
+            grids = data.get("data") or []
+        if not grids and title.strip():
+            enc = urllib.parse.quote(title.strip())
+            sdata = _sgdb_get(f"/search/autocomplete/{enc}")
+            matches = sdata.get("data") or []
+            if matches and matches[0].get("id"):
+                gid = int(matches[0]["id"])
+                gdata = _sgdb_get(f"/grids/game/{gid}?dimensions=600x900&limit={limit}")
+                grids = gdata.get("data") or []
+    except Exception:
+        return []
+
+    out: list[dict[str, Any]] = []
+    for g in grids[:limit]:
+        url = str(g.get("url") or "").strip()
+        if not url:
+            continue
+        out.append(
+            {
+                "url": url,
+                "thumb": str(g.get("thumb") or url).strip(),
+                "orientation": "vertical",
+                "source": "SteamGridDB 600×900",
+                "label": str(g.get("style") or "Dikey Afiş").capitalize(),
+            }
+        )
+    return out
+
+
 def _fetch_steam_release_date(appid: int) -> tuple[dict[str, Any], str]:
     try:
         raw, _ = media_utils.fetch_url_bytes(
@@ -1149,6 +1293,8 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
         results = results[:10]
 
     elif category == "game":
+        sgdb_key = _load_optional_steamgriddb_key()
+
         def _fetch_steam() -> list[dict[str, Any]]:
             try:
                 raw_s, _ = media_utils.fetch_url_bytes(
@@ -1159,12 +1305,16 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
             except Exception:
                 return []
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             f_steam = pool.submit(_fetch_steam)
             f_wiki = pool.submit(search_wikipedia_vertical_covers, q, "video game", 6, True)
+            f_sgdb = pool.submit(_fetch_steamgriddb_vertical_covers, q, None, sgdb_key, 4) if sgdb_key else None
             steam_items = f_steam.result()
             wiki_items = f_wiki.result()
+            sgdb_covers = f_sgdb.result() if f_sgdb else []
 
+        steam_appids = [int(it["id"]) for it in steam_items if it.get("id")]
+        browse_map = _fetch_steam_store_browse_batch(steam_appids) if steam_appids else {}
         wiki_by_key = {db.norm_title_key(w["title"]): w for w in wiki_items}
 
         def _resolve_steam_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -1182,24 +1332,56 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
             horizontal_fallbacks: list[str] = []
             rel = empty_release_info()
             steam_syn = ""
+            used_hashed_steam = False
 
             if appid:
-                steam_verticals = [
-                    f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900_2x.jpg",
-                    f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg",
-                    f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg",
-                    f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_capsule.jpg",
-                ]
-                rel, steam_syn = _fetch_steam_release_date(int(appid))
-                for sv in steam_verticals:
-                    if media_utils.url_exists_quick(sv, timeout=1.8):
-                        vertical_candidates.append(sv)
-                        break
-                if wiki_match and wiki_match.get("cover_url"):
+                b_info = browse_map.get(int(appid))
+                if b_info:
+                    for u in b_info.get("vertical_urls") or []:
+                        if u not in vertical_candidates:
+                            vertical_candidates.append(u)
+                            used_hashed_steam = True
+                    for u in b_info.get("horizontal_urls") or []:
+                        if u not in horizontal_fallbacks:
+                            horizontal_fallbacks.append(u)
+                    if b_info.get("release", {}).get("release_date"):
+                        rel = b_info["release"]
+                    if b_info.get("synopsis"):
+                        steam_syn = b_info["synopsis"]
+
+                # Fallback to legacy unhashed Steam vertical URLs only if StoreBrowse had none
+                if not vertical_candidates:
+                    steam_verticals = [
+                        f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900_2x.jpg",
+                        f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg",
+                        f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg",
+                        f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_capsule.jpg",
+                    ]
+                    for sv in steam_verticals:
+                        if media_utils.url_exists_quick(sv, timeout=1.6):
+                            vertical_candidates.append(sv)
+                            break
+
+                # Fallback to appdetails if StoreBrowse didn't give date or synopsis
+                if not rel.get("release_date") or not steam_syn:
+                    rd_fb, syn_fb = _fetch_steam_release_date(int(appid))
+                    if not rel.get("release_date") and rd_fb.get("release_date"):
+                        rel = rd_fb
+                    if not steam_syn and syn_fb:
+                        steam_syn = syn_fb
+
+                # Optional SteamGridDB 600x900 fallback by exact Steam AppID
+                if not vertical_candidates and sgdb_key:
+                    for g in _fetch_steamgriddb_vertical_covers(name, int(appid), sgdb_key, 2):
+                        if g["url"] not in vertical_candidates:
+                            vertical_candidates.append(g["url"])
+
+                if wiki_match and wiki_match.get("cover_url") and wiki_match["cover_url"] not in vertical_candidates:
                     vertical_candidates.append(wiki_match["cover_url"])
-                horizontal_fallbacks.append(
-                    f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg"
-                )
+
+                hdr = f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg"
+                if hdr not in horizontal_fallbacks:
+                    horizontal_fallbacks.append(hdr)
             elif wiki_match and wiki_match.get("cover_url"):
                 vertical_candidates.append(wiki_match["cover_url"])
 
@@ -1212,17 +1394,22 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                     "release_source": wiki_match.get("release_source") or "Wikidata",
                 }
 
-            if item.get("tiny_image"):
+            if item.get("tiny_image") and item["tiny_image"] not in horizontal_fallbacks:
                 horizontal_fallbacks.append(item["tiny_image"])
 
             all_urls = vertical_candidates + horizontal_fallbacks
             primary = all_urls[0] if all_urls else ""
             rest = all_urls[1:] if len(all_urls) > 1 else []
             orientation = "vertical" if vertical_candidates else "horizontal"
+            sub_lbl = (
+                "Steam 2x · PC" if used_hashed_steam
+                else ("Steam / PC" if (vertical_candidates and (not wiki_match or vertical_candidates[0] != wiki_match.get("cover_url")))
+                      else ("Box Art · PC" if vertical_candidates else "Steam (Yatay)"))
+            )
 
             return {
                 "title": name,
-                "subtitle": "Steam / PC" if (vertical_candidates and (not wiki_match or vertical_candidates[0] != wiki_match.get("cover_url"))) else ("Box Art · PC" if vertical_candidates else "Steam (Yatay)"),
+                "subtitle": sub_lbl,
                 "cover_url": primary,
                 "fallback_cover_url": rest[0] if rest else "",
                 "fallback_cover_urls": rest,
@@ -1231,6 +1418,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                 "progress_unit": "saat",
                 "platform_meta": "PC",
                 "synopsis": steam_syn,
+                "steam_appid": int(appid) if appid else None,
                 **rel,
             }
 
@@ -1243,14 +1431,15 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
             wkey = db.norm_title_key(witem["title"])
             if wkey and wkey not in seen_game_keys and (witem.get("cover_url") or witem.get("release_date")):
                 seen_game_keys.add(wkey)
+                w_cover = witem.get("cover_url") or (sgdb_covers[0]["url"] if sgdb_covers else "")
                 results.append(
                     {
                         "title": witem["title"],
                         "subtitle": "Wikipedia / Wikidata",
-                        "cover_url": witem.get("cover_url") or "",
+                        "cover_url": w_cover,
                         "fallback_cover_url": "",
-                        "fallback_cover_urls": [],
-                        "orientation": witem.get("orientation") or "unknown",
+                        "fallback_cover_urls": [g["url"] for g in sgdb_covers[1:3]] if sgdb_covers else [],
+                        "orientation": "vertical" if w_cover else "unknown",
                         "progress_total": 0,
                         "progress_unit": "saat",
                         "platform_meta": "",
@@ -1379,5 +1568,187 @@ def fill_missing_release_dates(limit: int = 25) -> dict[str, Any]:
         "checked": len(batch),
         "updated": updated,
         "remaining": remaining,
+        "items": items_out,
+    }
+
+
+def fetch_alternative_covers(category: str, title: str) -> list[dict[str, Any]]:
+    """Tek bir eser için tüm kaynaklardan (Steam 2x, SteamGridDB, Wikipedia, AniList, TMDB vb.) alternatif dikey kapaklar toplar."""
+    q = title.strip()
+    if not q:
+        return []
+    seen: set[str] = set()
+    covers: list[dict[str, Any]] = []
+
+    def _add(url: str, source: str, orientation: str = "vertical", label: str = "") -> None:
+        u = str(url or "").strip()
+        if not u or u in seen:
+            return
+        seen.add(u)
+        covers.append(
+            {
+                "url": u,
+                "source": source,
+                "orientation": orientation,
+                "label": label or source,
+            }
+        )
+
+    hits = search_online_media(category, q)
+    # Prioritize matching titles first
+    matched_hits = [h for h in hits if _titles_match_roughly(q, h.get("title") or "")]
+    ordered_hits = matched_hits + [h for h in hits if h not in matched_hits]
+
+    matched_appid = None
+    for h in ordered_hits[:8]:
+        if category == "game" and not matched_appid and h.get("steam_appid"):
+            matched_appid = h["steam_appid"]
+        if h.get("cover_url"):
+            _add(
+                h["cover_url"],
+                h.get("subtitle") or h.get("release_source") or "Kaynak",
+                h.get("orientation") or "vertical",
+                h.get("title") or "",
+            )
+        for fb in (h.get("fallback_cover_urls") or [])[:3]:
+            # Only include fallback URLs that look vertical (skip tiny/header horizontal fallbacks when we already have verticals)
+            if any(tok in fb.lower() for tok in ("library_capsule", "library_600x900", "wikimedia", "anilist", "myanimelist", "tmdb", "openlibrary", "books.google", "600x900")):
+                _add(fb, "Alternatif Dikey", "vertical", h.get("title") or "")
+
+    # For games: also pull up to 8 SteamGridDB 600x900 grids (if API key configured)
+    if category == "game":
+        sgdb_key = _load_optional_steamgriddb_key()
+        if sgdb_key:
+            for g in _fetch_steamgriddb_vertical_covers(q, matched_appid, sgdb_key, limit=8):
+                _add(g["url"], g["source"], "vertical", g["label"])
+
+    covers.sort(key=lambda c: 0 if c["orientation"] == "vertical" else 1)
+    return covers[:16]
+
+
+def _inspect_local_cover_orientation(cover_url: str) -> str:
+    """Yerel /api/covers/<dosya> görselinin gerçek piksel oranını diskten anında okur."""
+    cu = str(cover_url or "").strip()
+    if not cu:
+        return "missing"
+    if cu.startswith("/api/covers/"):
+        fname = cu.removeprefix("/api/covers/").strip()
+        fpath = config.COVERS_DIR / fname
+        if not fpath.is_file():
+            return "missing"
+        try:
+            raw = fpath.read_bytes()[:65536]
+            w, h = media_utils.get_image_dimensions(raw)
+            if w > 0 and h > 0:
+                return media_utils.classify_orientation(w, h)
+        except Exception:
+            return "unknown"
+    return "remote"
+
+
+def audit_library_covers() -> dict[str, Any]:
+    """Kütüphanedeki tüm kapakları ağ kullanmadan yerel olarak denetler (dikey / yatay / eksik)."""
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            rows = conn.execute(
+                "SELECT id, title, category, cover_url FROM entries WHERE category != 'youtube' ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+        finally:
+            conn.close()
+
+    vertical = 0
+    horizontal = 0
+    missing = 0
+    upgradeable: list[dict[str, Any]] = []
+
+    for r in rows:
+        ori = _inspect_local_cover_orientation(r["cover_url"] or "")
+        if ori == "vertical":
+            vertical += 1
+        elif ori == "horizontal":
+            horizontal += 1
+            upgradeable.append({"id": r["id"], "title": r["title"], "category": r["category"], "reason": "horizontal"})
+        elif ori == "missing":
+            missing += 1
+            upgradeable.append({"id": r["id"], "title": r["title"], "category": r["category"], "reason": "missing"})
+        else:
+            # remote or unknown: count as non-missing unless empty
+            if not (r["cover_url"] or "").strip():
+                missing += 1
+                upgradeable.append({"id": r["id"], "title": r["title"], "category": r["category"], "reason": "missing"})
+
+    return {
+        "total": len(rows),
+        "vertical": vertical,
+        "horizontal": horizontal,
+        "missing": missing,
+        "upgradeable_count": len(upgradeable),
+        "upgradeable": upgradeable[:50],
+    }
+
+
+def upgrade_library_covers_to_vertical(limit: int = 20) -> dict[str, Any]:
+    """Yatay veya eksik kapaklı kayıtları yeni hash'li Steam 2x / SteamGridDB / dikey kaynaklarla yükseltir."""
+    limit = max(1, min(40, int(limit or 20)))
+    audit = audit_library_covers()
+    targets = audit["upgradeable"][:limit]
+    if not targets:
+        return {"checked": 0, "upgraded": 0, "remaining": 0, "items": []}
+
+    def _find_and_cache(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        try:
+            alts = fetch_alternative_covers(row["category"], row["title"])
+            v_urls = [c["url"] for c in alts if c.get("orientation") == "vertical"]
+            if not v_urls:
+                return row, None
+            cached = media_utils.cache_remote_cover(
+                v_urls[0],
+                fallback_urls=v_urls[1:4],
+                prefer_vertical=True,
+            )
+            if cached.get("orientation") == "vertical" and cached.get("cover_url"):
+                return row, cached
+        except Exception:
+            pass
+        return row, None
+
+    results: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+        for pair in pool.map(_find_and_cache, targets):
+            results.append(pair)
+
+    upgraded = 0
+    items_out: list[dict[str, Any]] = []
+    ts = db.now_iso()
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            for row, cached in results:
+                if not cached:
+                    continue
+                conn.execute(
+                    "UPDATE entries SET cover_url = ?, updated_at = ? WHERE id = ?",
+                    (cached["cover_url"], ts, row["id"]),
+                )
+                upgraded += 1
+                items_out.append(
+                    {
+                        "id": row["id"],
+                        "title": row["title"],
+                        "cover_url": cached["cover_url"],
+                        "width": cached.get("width", 0),
+                        "height": cached.get("height", 0),
+                    }
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    after_audit = audit_library_covers()
+    return {
+        "checked": len(targets),
+        "upgraded": upgraded,
+        "remaining": after_audit["upgradeable_count"],
         "items": items_out,
     }

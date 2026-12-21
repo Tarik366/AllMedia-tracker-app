@@ -115,8 +115,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_get_widget_config()
             elif path == "/api/settings/episodes":
                 self.handle_get_episode_settings()
+            elif path == "/api/settings/covers":
+                self.handle_get_cover_settings()
+            elif path == "/api/covers/audit":
+                self.send_json({"ok": True, **search.audit_library_covers()})
             elif path == "/api/sync/mal/status":
                 self.send_json(mal_sync.get_mal_status())
+            elif path == "/api/sync/mal/oauth/callback":
+                self.handle_mal_oauth_callback(qs)
             elif path == "/api/gifs":
                 self.handle_list_gifs()
             elif path == "/api/calendar":
@@ -162,6 +168,20 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_upload_cover(self.read_json_body())
             elif path == "/api/covers/cache":
                 self.handle_cache_cover(self.read_json_body())
+            elif path == "/api/covers/alternatives":
+                body = self.read_json_body()
+                cat = str(body.get("category") or "game").strip()
+                title = str(body.get("title") or "").strip()
+                if not title:
+                    raise ValueError("Alternatif kapak aramak için bir isim gerekli.")
+                self.send_json({"ok": True, "covers": search.fetch_alternative_covers(cat, title)})
+            elif path == "/api/covers/upgrade-vertical":
+                body = self.read_json_body()
+                try:
+                    limit = int(body.get("limit", 20))
+                except (TypeError, ValueError):
+                    limit = 20
+                self.send_json({"ok": True, **search.upgrade_library_covers_to_vertical(limit=limit)})
             elif path == "/api/gifs":
                 self.handle_create_gif(self.read_json_body())
             elif path == "/api/gifs/upload":
@@ -205,6 +225,28 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, **search.fill_missing_release_dates(limit=limit)})
             elif path == "/api/sync/mal/username":
                 self.handle_mal_sync_username(self.read_json_body())
+            elif path == "/api/sync/mal/oauth/start":
+                body = self.read_json_body()
+                res = mal_sync.start_mal_oauth(redirect_uri=str(body.get("redirect_uri") or ""))
+                if body.get("open_browser", True):
+                    try:
+                        import webbrowser
+                        webbrowser.open(res["auth_url"])
+                    except Exception:
+                        pass
+                self.send_json({"ok": True, **res})
+            elif path == "/api/sync/mal/oauth/disconnect":
+                mal_sync.disconnect_mal_oauth()
+                self.send_json({"ok": True, "status": mal_sync.get_mal_status()})
+            elif path == "/api/sync/mal/push":
+                body = self.read_json_body()
+                raw_eid = body.get("entry_id")
+                eid_val = int(raw_eid) if isinstance(raw_eid, int) else None
+                try:
+                    lim = int(body.get("limit", 50))
+                except (TypeError, ValueError):
+                    lim = 50
+                self.send_json(mal_sync.push_linked_entries_to_mal(entry_id=eid_val, limit=lim))
             elif path == "/api/sync/mal/xml":
                 self.handle_mal_sync_xml(self.read_json_body())
             elif path == "/api/sync/mal/fill-covers":
@@ -253,6 +295,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_save_widget_config(self.read_json_body())
             elif path == "/api/settings/episodes":
                 self.handle_save_episode_settings(self.read_json_body())
+            elif path == "/api/settings/covers":
+                self.handle_save_cover_settings(self.read_json_body())
+            elif path == "/api/settings/mal-api":
+                body = self.read_json_body()
+                saved = mal_sync.save_mal_api_settings(body.get("settings", body))
+                self.send_json({"ok": True, "api": mal_sync.mask_mal_api_settings_for_ui(saved)})
             elif path.startswith("/api/gifs/"):
                 self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=False)
             elif path.startswith("/api/calendar/events/"):
@@ -426,7 +474,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 row = conn.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
             finally:
                 conn.close()
-        self.send_json({"entry": db.row_to_dict(row)})
+        entry_dict = db.row_to_dict(row)
+        mal_sync.maybe_auto_push_entry_async(entry_dict)
+        self.send_json({"entry": entry_dict})
 
     def handle_delete_entry(self, entry_id: int) -> None:
         with db.DB_LOCK:
@@ -686,6 +736,34 @@ class AppHandler(BaseHTTPRequestHandler):
                 conn.close()
         self.send_json({"ok": True, "settings": clean, "has_tmdb_key": bool(clean["tmdb_api_key"]), "updated_at": ts})
 
+    def handle_get_cover_settings(self) -> None:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                cfg = db.load_cover_settings(conn)
+            finally:
+                conn.close()
+        self.send_json({"settings": cfg, "has_steamgriddb_key": bool(cfg["steamgriddb_api_key"])})
+
+    def handle_save_cover_settings(self, body: dict[str, Any]) -> None:
+        clean = db.sanitize_cover_settings(body.get("settings", body))
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO settings (setting_key, value_json, updated_at)
+                    VALUES ('cover_settings', ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(clean, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        self.send_json({"ok": True, "settings": clean, "has_steamgriddb_key": bool(clean["steamgriddb_api_key"]), "updated_at": ts})
+
     # -------------------- Episodes Handlers --------------------
 
     def handle_list_episodes(self, entry_id: int) -> None:
@@ -929,34 +1007,50 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def handle_mal_sync_username(self, body: dict[str, Any]) -> None:
         username = str(body.get("username") or "").strip()
-        if not username:
-            raise ValueError("MAL kullanıcı adını gir.")
         include_anime = body.get("include_anime", True) is not False
         include_manga = body.get("include_manga", True) is not False
         mode = str(body.get("mode") or "smart").strip()
-        mode = mode if mode in ("smart", "add_only") else "smart"
-        if not include_anime and not include_manga:
-            raise ValueError("En az bir liste seçmelisin (Anime veya Manga).")
+        res = mal_sync.sync_mal_smart_pull(
+            username,
+            include_anime=include_anime,
+            include_manga=include_manga,
+            mode=mode,
+        )
+        self.send_json(res)
 
-        all_items, warnings = [], []
-        if include_anime:
-            try:
-                all_items.extend(mal_sync.fetch_mal_public_list(username, "anime"))
-            except ValueError as exc:
-                if not include_manga:
-                    raise
-                warnings.append(str(exc))
-        if include_manga:
-            try:
-                all_items.extend(mal_sync.fetch_mal_public_list(username, "manga"))
-            except ValueError as exc:
-                if not all_items:
-                    raise
-                warnings.append(str(exc))
-
-        stats = mal_sync.sync_external_items(all_items, mode=mode)
-        mal_sync.save_mal_sync_meta(username=username, source="username")
-        self.send_json({"ok": True, "username": username, "warnings": warnings, **stats})
+    def handle_mal_oauth_callback(self, qs: dict[str, list[str]]) -> None:
+        code = (qs.get("code", [""])[0] or "").strip()
+        state = (qs.get("state", [""])[0] or "").strip()
+        err = (qs.get("error", [""])[0] or "").strip()
+        if err:
+            html_page = (
+                "<!doctype html><html lang='tr'><meta charset='utf-8'>"
+                "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px'>"
+                f"<h2>⚠️ MyAnimeList bağlantısı iptal edildi</h2><p>{err}</p>"
+                "<p style='color:#94a3b8'>Bu sekmeyi kapatıp Medya Günlüğü uygulamasına dönebilirsin.</p></body></html>"
+            )
+            self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=400)
+            return
+        try:
+            res = mal_sync.complete_mal_oauth_callback(code, state)
+            uname = res.get("username") or "MyAnimeList"
+            html_page = (
+                "<!doctype html><html lang='tr'><meta charset='utf-8'>"
+                "<body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px'>"
+                "<div style='font-size:44px'>✅</div>"
+                f"<h2 style='margin:0;color:#4ade80'>{uname} hesabı bağlandı!</h2>"
+                "<p style='color:#94a3b8'>Artık Medya Günlüğü üzerinden Resmi MAL API v2 ve 2 yönlü senkronizasyonu kullanabilirsin. Bu sekmeyi kapatabilirsin.</p>"
+                "</body></html>"
+            )
+            self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=200)
+        except Exception as exc:
+            html_page = (
+                "<!doctype html><html lang='tr'><meta charset='utf-8'>"
+                "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px'>"
+                f"<h2>⚠️ Bağlantı tamamlanamadı</h2><p>{exc}</p>"
+                "<p style='color:#94a3b8'>Bu sekmeyi kapatıp tekrar deneyebilirsin.</p></body></html>"
+            )
+            self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=400)
 
     def handle_mal_sync_xml(self, body: dict[str, Any]) -> None:
         b64 = str(body.get("content_base64") or "").strip()

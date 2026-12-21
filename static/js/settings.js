@@ -48,12 +48,65 @@ async function loadMalSyncStatus() {
     if (s.username && !$("#malUsernameInput").value) {
       $("#malUsernameInput").value = s.username;
     }
+    const apiCfg = s.api || {};
     const badge = $("#malStatusBadge");
-    if (s.linked_count > 0) {
-      badge.textContent = `${s.linked_count} MAL kaydı bağlı${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`;
+    const modeTag = $("#malApiModeTag");
+    const pullHint = $("#malPullEngineHint");
+
+    if (apiCfg.oauth_connected) {
+      badge.textContent = `OAuth2 Bağlı${apiCfg.oauth_username ? ` (@${apiCfg.oauth_username})` : ""} · ${s.linked_count} kayıt`;
+      if (modeTag) {
+        modeTag.textContent = `✅ Resmi API v2 + OAuth2 Aktif${apiCfg.oauth_username ? ` (@${apiCfg.oauth_username})` : ""}`;
+        modeTag.className = "mal-api-mode-tag is-active";
+      }
+      if (pullHint) pullHint.textContent = "(Resmi MAL API v2 · OAuth2 aktif)";
+    } else if (apiCfg.has_client_id) {
+      badge.textContent = `API v2 Aktif · ${s.linked_count} kayıt${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`;
+      if (modeTag) {
+        modeTag.textContent = `✅ Resmi MAL API v2 Aktif (${apiCfg.client_id_preview})`;
+        modeTag.className = "mal-api-mode-tag is-active";
+      }
+      if (pullHint) pullHint.textContent = "(Resmi MAL API v2 · Client ID aktif)";
     } else {
-      badge.textContent = "API Key Gerekmez";
+      badge.textContent = s.linked_count > 0
+        ? `${s.linked_count} MAL kaydı bağlı${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`
+        : "API'siz / API v2 Hazır";
+      if (modeTag) {
+        modeTag.textContent = "API Key girilmedi (API'siz mod aktif)";
+        modeTag.className = "mal-api-mode-tag";
+      }
+      if (pullHint) pullHint.textContent = "(API'siz Public mod — Client ID girersen API v2'ye geçer)";
     }
+
+    if ($("#malApiClientId")) {
+      $("#malApiClientId").placeholder = apiCfg.has_client_id
+        ? `Kayıtlı Client ID: ${apiCfg.client_id_preview} (değiştirmek için yenisini yaz)`
+        : "MAL Client ID (API Key)...";
+    }
+    if ($("#malApiClientSecret")) {
+      $("#malApiClientSecret").placeholder = apiCfg.has_client_secret
+        ? "Client Secret kayıtlı (değiştirmek için yenisini yaz)"
+        : "Client Secret (Opsiyonel)...";
+    }
+    if ($("#malApiIncSynopsis")) $("#malApiIncSynopsis").checked = apiCfg.include_synopsis !== false;
+    if ($("#malApiAutoStart")) $("#malApiAutoStart").checked = Boolean(apiCfg.auto_sync_on_start);
+    if ($("#malApiTwoWay")) {
+      $("#malApiTwoWay").checked = Boolean(apiCfg.two_way_push_on_edit);
+      $("#malApiTwoWay").disabled = !apiCfg.oauth_connected;
+    }
+    if ($("#malRedirectUriCode") && apiCfg.redirect_uri) {
+      $("#malRedirectUriCode").textContent = apiCfg.redirect_uri;
+    }
+    if ($("#btnMalOauthConnect")) {
+      $("#btnMalOauthConnect").style.display = apiCfg.oauth_connected ? "none" : "inline-flex";
+    }
+    if ($("#btnMalPushAll")) {
+      $("#btnMalPushAll").style.display = apiCfg.oauth_connected ? "inline-flex" : "none";
+    }
+    if ($("#btnMalOauthDisconnect")) {
+      $("#btnMalOauthDisconnect").style.display = apiCfg.oauth_connected ? "inline-flex" : "none";
+    }
+
     const fillBar = $("#malCoverFillBar");
     if (s.missing_covers > 0) {
       fillBar.style.display = "flex";
@@ -61,8 +114,126 @@ async function loadMalSyncStatus() {
     } else {
       fillBar.style.display = "none";
     }
+    return s;
   } catch {
-    // ignore
+    return null;
+  }
+}
+
+async function saveMalApiSettings() {
+  const payload = {
+    include_synopsis: $("#malApiIncSynopsis")?.checked !== false,
+    auto_sync_on_start: Boolean($("#malApiAutoStart")?.checked),
+    two_way_push_on_edit: Boolean($("#malApiTwoWay")?.checked),
+  };
+  const cid = ($("#malApiClientId")?.value || "").trim();
+  const csec = ($("#malApiClientSecret")?.value || "").trim();
+  if (cid) payload.client_id = cid;
+  if (csec) payload.client_secret = csec;
+
+  try {
+    await api("/api/settings/mal-api", {
+      method: "PUT",
+      body: JSON.stringify({ settings: payload }),
+    });
+    if ($("#malApiClientId")) $("#malApiClientId").value = "";
+    if ($("#malApiClientSecret")) $("#malApiClientSecret").value = "";
+    await loadMalSyncStatus();
+    toast("MAL API v2 ayarları kaydedildi ✓", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function startMalOauthFlow() {
+  // Save Client ID first if user just typed it without clicking Save
+  const cid = ($("#malApiClientId")?.value || "").trim();
+  if (cid) {
+    await saveMalApiSettings();
+  }
+  try {
+    const res = await api("/api/sync/mal/oauth/start", {
+      method: "POST",
+      body: JSON.stringify({ open_browser: true }),
+    });
+    showMalResult(
+      "🔐 Tarayıcında MyAnimeList izin sayfası açıldı. 'Allow / İzin Ver' dedikten sonra buraya dönüp sayfayı yenileyebilir veya 5 saniye bekleyebilirsin.",
+      false
+    );
+    toast("MAL OAuth2 yetkilendirme tarayıcıda açıldı 🔐", "info");
+    // Poll briefly for completion so UI updates automatically after browser approval
+    let tries = 0;
+    const poll = setInterval(async () => {
+      tries += 1;
+      const st = await loadMalSyncStatus();
+      if (st?.api?.oauth_connected) {
+        clearInterval(poll);
+        showMalResult(`✅ MyAnimeList OAuth2 bağlantısı tamamlandı (@${st.api.oauth_username || "bağlı"})! Artık gizli listeleri okuyabilir ve 2 yönlü senkronizasyon yapabilirsin.`, false);
+        toast("MAL hesabı bağlandı ✓", "success");
+      } else if (tries >= 24) {
+        clearInterval(poll);
+      }
+    }, 2500);
+  } catch (err) {
+    showMalResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  }
+}
+
+async function disconnectMalOauth() {
+  if (!confirm("MyAnimeList OAuth2 bağlantısı kesilsin mi?")) return;
+  try {
+    await api("/api/sync/mal/oauth/disconnect", { method: "POST" });
+    await loadMalSyncStatus();
+    toast("MAL OAuth2 bağlantısı kesildi.", "info");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleMalPushAll() {
+  const btn = $("#btnMalPushAll");
+  btn.disabled = true;
+  btn.textContent = "⏳ MAL'a gönderiliyor...";
+  try {
+    const res = await api("/api/sync/mal/push", {
+      method: "POST",
+      body: JSON.stringify({ limit: 50 }),
+    });
+    const warn = res.failed > 0 ? ` (${res.failed} hata)` : "";
+    showMalResult(`⬆️ ${res.pushed} / ${res.total} bağlı kayıt MyAnimeList'e gönderildi${warn}.`, res.failed > 0);
+    toast(`${res.pushed} kayıt MAL'a gönderildi ⬆️`, res.failed > 0 ? "info" : "success");
+    await loadMalSyncStatus();
+  } catch (err) {
+    showMalResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "⬆️ Değişiklikleri MAL'a Gönder";
+  }
+}
+
+async function runMalAutoSyncIfEnabled() {
+  try {
+    const s = await api("/api/sync/mal/status");
+    const apiCfg = s?.api || {};
+    if (!apiCfg.auto_sync_on_start) return;
+    if (!apiCfg.oauth_connected && (!apiCfg.has_client_id || !s.username)) return;
+    const res = await api("/api/sync/mal/username", {
+      method: "POST",
+      body: JSON.stringify({
+        username: s.username || "",
+        include_anime: true,
+        include_manga: true,
+        mode: "smart",
+      }),
+    });
+    await actions.loadEntries();
+    if (res.added > 0 || res.updated > 0) {
+      toast(`🌸 MAL otomatik senkronize edildi (${res.added} yeni, ${res.updated} güncel)`, "info");
+    }
+  } catch {
+    // silent background auto-sync
   }
 }
 
@@ -76,10 +247,6 @@ function showMalResult(text, isWarn = false) {
 async function handleMalUsernameSync(ev) {
   ev.preventDefault();
   const username = $("#malUsernameInput").value.trim();
-  if (!username) {
-    toast("Lütfen MAL kullanıcı adını yaz.", "error");
-    return;
-  }
   const include_anime = $("#malIncAnime").checked;
   const include_manga = $("#malIncManga").checked;
   const mode = $("#malSyncMode").value;
@@ -93,8 +260,9 @@ async function handleMalUsernameSync(ev) {
       body: JSON.stringify({ username, include_anime, include_manga, mode }),
     });
     const warnSuffix = res.warnings?.length ? ` (Uyarı: ${res.warnings.join(" | ")})` : "";
+    const engLbl = res.method_label ? ` [${res.method_label}]` : "";
     showMalResult(
-      `✅ ${username} senkronize edildi: ${res.added} yeni eklendi, ${res.updated} güncellendi, ${res.skipped} atlandı (Toplam ${res.total} kayıt).${warnSuffix}`,
+      `✅ ${res.username || "MAL"} senkronize edildi${engLbl}: ${res.added} yeni eklendi, ${res.updated} güncellendi, ${res.skipped} atlandı (Toplam ${res.total} kayıt).${warnSuffix}`,
       Boolean(res.warnings?.length)
     );
     toast(`MAL senkronizasyonu tamamlandı (${res.added} yeni, ${res.updated} güncel) ✓`, "success");
@@ -241,6 +409,71 @@ async function seedSampleData() {
   }
 }
 
+async function loadCoverSettingsAndAudit() {
+  try {
+    const [cfgRes, audRes] = await Promise.all([
+      api("/api/settings/covers").catch(() => null),
+      api("/api/covers/audit").catch(() => null),
+    ]);
+    if (cfgRes?.settings && $("#setSgdbKey")) {
+      $("#setSgdbKey").value = cfgRes.settings.steamgriddb_api_key || "";
+    }
+    if (audRes && $("#coverAuditText")) {
+      const { vertical, horizontal, missing, upgradeable_count } = audRes;
+      $("#coverAuditText").textContent = upgradeable_count > 0
+        ? `📊 ${vertical} dikey · ${horizontal} yatay · ${missing} eksik kapak (${upgradeable_count} kayıt dikeye yükseltilebilir)`
+        : `✅ Harika! Arşivindeki tüm kapaklar dikey (${vertical} dikey kapak).`;
+      const btn = $("#btnUpgradeVerticalCovers");
+      if (btn) btn.disabled = upgradeable_count === 0;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function saveCoverSettings() {
+  const key = ($("#setSgdbKey")?.value || "").trim();
+  try {
+    await api("/api/settings/covers", {
+      method: "PUT",
+      body: JSON.stringify({ settings: { steamgriddb_api_key: key } }),
+    });
+    toast(key ? "SteamGridDB API anahtarı kaydedildi ✓" : "SteamGridDB anahtarı temizlendi", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleUpgradeVerticalCovers() {
+  const btn = $("#btnUpgradeVerticalCovers");
+  const banner = $("#coverUpgradeResult");
+  btn.disabled = true;
+  btn.textContent = "⏳ Dikey kapaklar aranıyor...";
+  if (banner) banner.style.display = "none";
+  try {
+    const res = await api("/api/covers/upgrade-vertical", {
+      method: "POST",
+      body: JSON.stringify({ limit: 20 }),
+    });
+    await actions.loadEntries();
+    await loadCoverSettingsAndAudit();
+    const msg = res.upgraded > 0
+      ? `✅ ${res.checked} kayıt tarandı: ${res.upgraded} kapak yüksek çözünürlüklü dikey afişe yükseltildi!${res.remaining > 0 ? ` (${res.remaining} kayıt kaldı)` : ""}`
+      : `ℹ️ ${res.checked} kayıt tarandı ama daha iyi dikey kapak bulunamadı (SteamGridDB anahtarı eklersen daha fazla oyun kapağı bulunabilir).`;
+    if (banner) {
+      banner.textContent = msg;
+      banner.className = `mal-result-banner${res.upgraded === 0 ? " warn" : ""}`;
+      banner.style.display = "block";
+    }
+    toast(res.upgraded > 0 ? `${res.upgraded} kapak dikeye yükseltildi 🖼️` : "Yeni dikey kapak bulunamadı.", res.upgraded > 0 ? "success" : "info");
+  } catch (err) {
+    toast("Kapak yükseltme hatası: " + err.message, "error");
+  } finally {
+    btn.textContent = "🖼️ Yatay / Eksik Kapakları Dikeye Yükselt";
+    await loadCoverSettingsAndAudit();
+  }
+}
+
 function updateMissingReleaseDatesUi() {
   const el = $("#missingReleaseDatesText");
   if (!el) return;
@@ -307,6 +540,27 @@ async function shutdownServer() {
 
 
 export function bindSettingsEvents() {
+  $("#btnSaveMalApi")?.addEventListener("click", saveMalApiSettings);
+  $("#btnOpenMalApiConsole")?.addEventListener("click", async () => {
+    const url = "https://myanimelist.net/apiconfig";
+    try {
+      await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  });
+  $("#btnCopyMalRedirect")?.addEventListener("click", async () => {
+    const uri = $("#malRedirectUriCode")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(uri);
+      toast("Redirect URI kopyalandı 📋", "success");
+    } catch {
+      toast(uri, "info");
+    }
+  });
+  $("#btnMalOauthConnect")?.addEventListener("click", startMalOauthFlow);
+  $("#btnMalOauthDisconnect")?.addEventListener("click", disconnectMalOauth);
+  $("#btnMalPushAll")?.addEventListener("click", handleMalPushAll);
   $("#malUsernameForm").addEventListener("submit", handleMalUsernameSync);
   $("#inputMalXml").addEventListener("change", (ev) => {
     handleMalXmlUpload(ev.target.files?.[0]);
@@ -342,10 +596,20 @@ export function bindSettingsEvents() {
     handleImportJsonFile(ev.target.files?.[0], "replace");
     ev.target.value = "";
   });
+  $("#btnSaveCoverSettings")?.addEventListener("click", saveCoverSettings);
+  $("#btnUpgradeVerticalCovers")?.addEventListener("click", handleUpgradeVerticalCovers);
+  $("#btnOpenSgdbPage")?.addEventListener("click", async () => {
+    const url = "https://www.steamgriddb.com/profile/preferences/api";
+    try {
+      await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  });
   $("#btnBulkFillReleaseDates")?.addEventListener("click", handleBulkFillReleaseDates);
   $("#btnSeedSamples").addEventListener("click", seedSampleData);
   $("#btnLaunchWidgetSettings").addEventListener("click", launchDesktopWidget);
   $("#btnShutdownApp").addEventListener("click", shutdownServer);
 }
 
-export { loadEpisodeSettings, loadMalSyncStatus, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
+export { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
