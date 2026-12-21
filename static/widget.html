@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Medya Günlüğü Widget</title>
+  <link rel="stylesheet" href="/widget.css" />
+</head>
+<body>
+  <div class="widget-shell" id="widgetShell">
+    <!-- FRAMELESS DRAG HEADER -->
+    <header class="w-header pywebview-drag-region" id="wHeader">
+      <div class="w-brand">
+        <div class="w-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <rect width="36" height="36" rx="10" fill="url(#wg)" fill-opacity="0.22" stroke="url(#wg)" stroke-width="2"/>
+            <path d="M10.5 25.5V10.5L18 17L25.5 10.5V25.5" stroke="url(#wg)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <defs>
+              <linearGradient id="wg" x1="0" y1="0" x2="36" y2="36">
+                <stop stop-color="#38bdf8"/>
+                <stop offset="1" stop-color="#a855f7"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="w-brand-meta">
+          <span class="w-title">Medya Günlüğü</span>
+          <span class="w-sub" id="wSubCounter">Yükleniyor...</span>
+        </div>
+      </div>
+
+      <div class="w-win-controls no-drag">
+        <button type="button" class="w-icon-btn" id="btnPinTop" title="Her Zaman Üstte">📌</button>
+        <button type="button" class="w-icon-btn" id="btnLockPos" title="Konumu Kilitle">🔓</button>
+        <button type="button" class="w-icon-btn" id="btnRefresh" title="Yenile">↻</button>
+        <button type="button" class="w-icon-btn" id="btnCustomize" title="Widget Ayarları">⚙️</button>
+        <button type="button" class="w-icon-btn" id="btnOpenMain" title="Ana Uygulamayı Aç">↗</button>
+        <button type="button" class="w-icon-btn native-only" id="btnMin" title="Küçült">—</button>
+        <button type="button" class="w-icon-btn close-btn native-only" id="btnClose" title="Widget'ı Kapat">✕</button>
+      </div>
+    </header>
+
+    <!-- CUSTOMIZATION DRAWER -->
+    <section class="w-drawer" id="wDrawer" aria-hidden="true">
+      <div class="drawer-section">
+        <div class="drawer-label">Görünecek Kategoriler</div>
+        <div class="drawer-cats" id="drawerCatChecks"></div>
+      </div>
+
+      <div class="drawer-row">
+        <div class="drawer-field">
+          <label for="cfgDensity">Görünüm</label>
+          <select id="cfgDensity" class="w-select">
+            <option value="poster">Afişli Kartlar</option>
+            <option value="compact">Kompakt Liste</option>
+          </select>
+        </div>
+        <div class="drawer-field">
+          <label for="cfgMaxItems">Maks. Kayıt</label>
+          <select id="cfgMaxItems" class="w-select">
+            <option value="6">6 kayıt</option>
+            <option value="12">12 kayıt</option>
+            <option value="20">20 kayıt</option>
+            <option value="50">50 kayıt</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="drawer-section native-opacity-row" id="opacityRow">
+        <div class="drawer-label-row">
+          <span>Şeffaflık</span>
+          <span id="cfgOpacityVal">%96</span>
+        </div>
+        <input type="range" id="cfgOpacity" min="55" max="100" step="1" value="96" class="w-range" />
+      </div>
+
+      <div class="drawer-toggles">
+        <label class="w-check"><input type="checkbox" id="cfgProgBar" checked /> <span>İlerleme çubuğu</span></label>
+        <label class="w-check"><input type="checkbox" id="cfgSearchBtn" checked /> <span>🔎 Arama butonu</span></label>
+        <label class="w-check native-startup-row" id="startupRow" style="display:none">
+          <input type="checkbox" id="cfgStartup" /> <span>Windows açılışında başlat</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- MODE TABS (Progress / Backlog / Summary) -->
+    <nav class="w-tabs">
+      <button type="button" class="w-tab active" data-tab="progress">
+        <span>⚡ Devam</span>
+        <span class="w-tab-count" id="tabCountProgress">0</span>
+      </button>
+      <button type="button" class="w-tab" data-tab="backlog">
+        <span>📌 Backlog</span>
+        <span class="w-tab-count" id="tabCountBacklog">0</span>
+      </button>
+      <button type="button" class="w-tab" data-tab="summary">
+        <span>📊 Özet</span>
+      </button>
+    </nav>
+
+    <!-- CATEGORY FILTER PILLS -->
+    <div class="w-cat-strip" id="wCatStrip"></div>
+
+    <!-- CONTENT LIST -->
+    <main class="w-body" id="wBody"></main>
+
+    <!-- FOOTER STATUS -->
+    <footer class="w-footer">
+      <span id="wFooterStatus">Canlı SQLite senkronize</span>
+      <span id="wLockBadge" class="lock-badge" style="display:none">🔒 Kilitli</span>
+    </footer>
+  </div>
+
+  <!-- SEARCH ENGINE POPOVER -->
+  <div class="w-popover" id="wSearchPopover" style="display:none">
+    <div class="w-pop-title" id="wPopTitle">Ara</div>
+    <div class="w-pop-list" id="wPopList"></div>
+  </div>
+
+  <div class="w-toast" id="wToast"></div>
+
+  <script src="/widget.js"></script>
+</body>
+</html>

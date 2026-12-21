@@ -10,9 +10,12 @@
     movie:  { label: "Filmler",  singular: "Film",  icon: "🎬", color: "#f43f5e", grad: ["#e11d48", "#4c1d95"], unit: "dk",    activeVerb: "İzliyorum", metaLabel: "Yönetmen / Yer",   metaPlaceholder: "Yönetmen veya platform..." },
     series: { label: "Diziler",  singular: "Dizi",  icon: "📺", color: "#a855f7", grad: ["#9333ea", "#1e3a8a"], unit: "bölüm", activeVerb: "İzliyorum", metaLabel: "Platform / Sezon", metaPlaceholder: "Netflix, HBO, 2. Sezon..." },
     anime:  { label: "Animeler", singular: "Anime", icon: "🌸", color: "#ec4899", grad: ["#db2777", "#3b0764"], unit: "bölüm", activeVerb: "İzliyorum", metaLabel: "Stüdyo / Sezon",   metaPlaceholder: "Madhouse, MAPPA..." },
-    manga:  { label: "Mangalar", singular: "Manga", icon: "🗯️", color: "#f59e0b", grad: ["#d97706", "#7c2d12"], unit: "bölüm", activeVerb: "Okuyorum",  metaLabel: "Yazar / Çizer",    metaPlaceholder: "Takehiko Inoue, Kentaro Miura..." },
-    book:   { label: "Kitaplar", singular: "Kitap", icon: "📚", color: "#10b981", grad: ["#059669", "#064e3b"], unit: "sayfa", activeVerb: "Okuyorum",  metaLabel: "Yazar / Yayınevi", metaPlaceholder: "Frank Herbert, İthaki..." },
+    manga:   { label: "Mangalar", singular: "Manga",   icon: "🗯️", color: "#f59e0b", grad: ["#d97706", "#7c2d12"], unit: "bölüm", activeVerb: "Okuyorum",  metaLabel: "Yazar / Çizer",    metaPlaceholder: "Takehiko Inoue, Kentaro Miura..." },
+    book:    { label: "Kitaplar", singular: "Kitap",   icon: "📚", color: "#10b981", grad: ["#059669", "#064e3b"], unit: "sayfa", activeVerb: "Okuyorum",  metaLabel: "Yazar / Yayınevi", metaPlaceholder: "Frank Herbert, İthaki..." },
+    youtube: { label: "YouTube",  singular: "YouTube", icon: "▶️", color: "#ef4444", grad: ["#dc2626", "#450a0a"], unit: "dk",    activeVerb: "İzliyorum", metaLabel: "Kanal",            metaPlaceholder: "Kanal adı..." },
   };
+
+  const CLASSIC_CATEGORIES = ["game", "movie", "series", "anime", "manga", "book"];
 
   const STATUS_META = {
     in_progress: { label: "Devam Ediyor", icon: "⚡" },
@@ -113,6 +116,41 @@
     // Modal state
     modalCategory: "game",
     editingId: null,
+
+    // Search engines per category (Issue #3)
+    searchEngines: {},
+    defaultSearchEngines: {},
+    settingsSeCategory: "game",
+
+    // Episode Rating & Heatmap state
+    epEntry: null,
+    epList: [],
+    epStats: null,
+    epViewMode: "heatmap", // heatmap | list
+    epSelectedKey: null,   // "season:episode_number"
+    epSettings: {
+      fetch_titles: true,
+      fetch_dates_runtime: true,
+      fetch_filler: true,
+      tmdb_api_key: "",
+      tmdb_language: "tr-TR",
+    },
+
+    // YouTube Archive state
+    ytSearch: "",
+    ytTag: "all",
+    ytYear: "all",
+    ytSort: "updated_desc",
+    ytFavOnly: false,
+    editingYtId: null,
+
+    // GIF Vault state
+    gifs: [],
+    gifSearch: "",
+    gifTag: "all",
+    gifFavOnly: false,
+    gifPerfMode: localStorage.getItem("medya_gif_perf") === "1",
+    editingGifId: null,
   };
 
   /* -------------------- Helpers -------------------- */
@@ -245,6 +283,109 @@
 
   /* -------------------- Data Loading -------------------- */
 
+  async function loadSearchEngines() {
+    try {
+      const data = await api("/api/settings/search-engines");
+      state.searchEngines = data.search_engines || {};
+      state.defaultSearchEngines = data.defaults || {};
+    } catch {
+      // Keep existing state if offline/error
+    }
+  }
+
+  function buildSearchUrl(template, query) {
+    const encoded = encodeURIComponent(String(query || "").trim());
+    if (/%s/i.test(template)) {
+      return template.replace(/%s/gi, encoded);
+    }
+    return template + encoded;
+  }
+
+  async function openExternalSearch(engine, title) {
+    const q = String(title || "").trim();
+    if (!q) {
+      toast("Aramak için önce bir isim gir.", "error");
+      return;
+    }
+    const url = buildSearchUrl(engine.url, q);
+    try {
+      await api("/api/open-external", {
+        method: "POST",
+        body: JSON.stringify({ url }),
+      });
+      toast(`${engine.name} açılıyor...`, "info");
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }
+
+  function getEnginesForCategory(cat) {
+    return state.searchEngines[cat] || [];
+  }
+
+  function showSearchPopoverForEntry(entry, x, y) {
+    const engines = getEnginesForCategory(entry.category);
+    if (!engines.length) {
+      toast(`${CATEGORIES[entry.category]?.label || "Bu kategori"} için arama motoru tanımlı değil. Ayarlardan ekleyebilirsin.`, "info");
+      state.settingsSeCategory = entry.category;
+      switchView("settings");
+      return;
+    }
+    if (engines.length === 1) {
+      openExternalSearch(engines[0], entry.title);
+      return;
+    }
+
+    const pop = $("#searchEnginePopover");
+    $("#sepTitle").textContent = `🔎 ${entry.title}`;
+    $("#sepCustomizeBtn").dataset.cat = entry.category;
+    $("#sepList").innerHTML = engines.map((eng, idx) => `
+      <button type="button" class="sep-btn" data-sep-idx="${idx}">
+        <span>${esc(eng.name)}</span>
+        <span style="font-size:11px;color:var(--text-dim)">↗</span>
+      </button>`).join("");
+
+    pop.style.display = "block";
+    const pw = pop.offsetWidth || 240;
+    const ph = pop.offsetHeight || 140;
+    const left = Math.min(window.innerWidth - pw - 12, Math.max(12, x + 8));
+    const top = Math.min(window.innerHeight - ph - 12, Math.max(12, y + 8));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+
+    pop.querySelectorAll("[data-sep-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const eng = engines[Number(btn.dataset.sepIdx)];
+        hideSearchPopover();
+        if (eng) openExternalSearch(eng, entry.title);
+      });
+    });
+  }
+
+  function hideSearchPopover() {
+    $("#searchEnginePopover").style.display = "none";
+  }
+
+  function renderModalSearchStrip() {
+    const wrap = $("#modalSearchStrip");
+    if (!wrap) return;
+    const title = $("#fTitle").value.trim();
+    const engines = getEnginesForCategory(state.modalCategory);
+    if (!title || !engines.length) {
+      wrap.innerHTML = "";
+      return;
+    }
+    wrap.innerHTML = engines.map((eng, idx) =>
+      `<button type="button" class="se-chip-btn" data-modal-se-idx="${idx}" title="${esc(buildSearchUrl(eng.url, title))}">🔎 ${esc(eng.name)} ↗</button>`
+    ).join("");
+    wrap.querySelectorAll("[data-modal-se-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const eng = engines[Number(btn.dataset.modalSeIdx)];
+        if (eng) openExternalSearch(eng, $("#fTitle").value.trim());
+      });
+    });
+  }
+
   async function loadEntries() {
     const data = await api("/api/entries");
     state.entries = data.entries || [];
@@ -254,12 +395,15 @@
   }
 
   function updateSidebarBadges() {
-    $("#badge-all").textContent = state.entries.length;
+    const classicTotal = state.entries.filter((e) => e.category !== "youtube").length;
+    $("#badge-all").textContent = classicTotal;
     for (const cat of Object.keys(CATEGORIES)) {
       const count = state.entries.filter((e) => e.category === cat).length;
       const el = $(`#badge-${cat}`);
       if (el) el.textContent = count;
     }
+    const gEl = $("#badge-gifs");
+    if (gEl) gEl.textContent = state.gifs.length;
   }
 
   function getAvailableYears() {
@@ -296,6 +440,15 @@
       `<option value="all">Tüm Zamanlar</option>`;
     statsSel.value = years.includes(prevStats) || prevStats === "all" ? prevStats : years[0];
     state.statsYear = statsSel.value;
+
+    // YouTube year filter
+    const ytYearSel = $("#ytYearFilter");
+    if (ytYearSel) {
+      const prevYt = state.ytYear;
+      ytYearSel.innerHTML = `<option value="all">Tüm Yıllar</option>` +
+        years.map((y) => `<option value="${y}">${y}</option>`).join("");
+      ytYearSel.value = years.includes(prevYt) || prevYt === "all" ? prevYt : "all";
+    }
   }
 
   /* -------------------- Navigation -------------------- */
@@ -341,6 +494,12 @@
     } else if (view === "awards") {
       titleEl.textContent = "🎖️ Yılın Ödülleri";
       subEl.textContent = "The Game Awards tarzında kendi başlıklarını oluştur ve yılın kazananlarını taçlandır";
+    } else if (view === "youtube") {
+      titleEl.textContent = "▶️ YouTube Arşivi";
+      subEl.textContent = "Beğendiğin videoları HD thumbnail, puan, etiket ve zaman damgalı notlarla sakla";
+    } else if (view === "gifs") {
+      titleEl.textContent = "🎞️ GIF Kasası";
+      subEl.textContent = "Favori GIF'lerini yerelde sakla, etiketle, tek tıkla kopyala veya indir";
     } else if (view === "stats") {
       titleEl.textContent = "📊 Yıl Özeti & İstatistikler";
       subEl.textContent = "Aylık tempo, harcanan süreler ve yılın en iyileri";
@@ -358,7 +517,14 @@
     else if (state.currentView === "library") renderLibrary();
     else if (state.currentView === "tierlist") loadAndRenderTierList();
     else if (state.currentView === "awards") loadAndRenderAwards();
+    else if (state.currentView === "youtube") renderYoutubeView();
+    else if (state.currentView === "gifs") renderGifsView();
     else if (state.currentView === "stats") renderStats();
+    else if (state.currentView === "settings") {
+      renderSearchEnginesSettings();
+      loadMalSyncStatus();
+      loadEpisodeSettings();
+    }
   }
 
   /* -------------------- Dashboard View -------------------- */
@@ -433,6 +599,7 @@
               ${e.progress_total > 0 ? `<div class="prog-bar-wrap"><div class="prog-bar-fill" style="width:${pct}%"></div></div>` : ""}
             </div>
             <div class="mini-actions">
+              <button class="btn-secondary btn-xs" data-search-id="${e.id}" title="Arama motorunda ara">🔎</button>
               <button class="btn-secondary btn-xs" data-inc-id="${e.id}" title="İlerlemeyi +1 artır">+1</button>
               <button class="btn-secondary btn-xs" data-done-id="${e.id}" title="Bugün bitirdi olarak işaretle">✅</button>
             </div>
@@ -462,13 +629,17 @@
                 ${days ? `<span>(${days} gün)</span>` : ""}
               </div>
             </div>
-            ${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : ""}
+            <div class="mini-actions">
+              ${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : ""}
+              <button class="btn-secondary btn-xs" data-search-id="${e.id}" title="Arama motorunda ara">🔎</button>
+            </div>
           </div>`;
       }).join("");
     }
 
-    // Category Overview Grid
-    $("#dashboardCatGrid").innerHTML = Object.entries(CATEGORIES).map(([key, cat]) => {
+    // Category Overview Grid (6 classic media categories)
+    $("#dashboardCatGrid").innerHTML = CLASSIC_CATEGORIES.map((key) => {
+      const cat = CATEGORIES[key];
       const items = state.entries.filter((e) => e.category === key);
       const doneCount = items.filter((e) => e.status === "completed").length;
       const actCount = items.filter((e) => e.status === "in_progress").length;
@@ -491,6 +662,7 @@
   function getFilteredLibraryEntries() {
     const q = state.searchQuery.trim().toLowerCase();
     let list = state.entries.filter((e) => {
+      if (state.libraryCategory === "all" && e.category === "youtube") return false;
       if (state.libraryCategory !== "all" && e.category !== state.libraryCategory) return false;
       if (state.libraryStatus !== "all" && e.status !== state.libraryStatus) return false;
       if (state.libraryYear !== "all" && entryYear(e) !== state.libraryYear) return false;
@@ -567,6 +739,7 @@
               <th>Bitiş</th>
               <th>Süre / İlerleme</th>
               <th>Puan</th>
+              <th>Ara</th>
             </tr>
           </thead>
           <tbody>
@@ -593,6 +766,12 @@
                   <td style="color:var(--text-muted)">${formatDateTR(e.end_date) || "—"}${days ? ` <small style="color:var(--text-dim)">(${days}g)</small>` : ""}</td>
                   <td>${prog}</td>
                   <td>${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : "—"}</td>
+                  <td>
+                    <div style="display:flex;gap:4px">
+                      ${["series", "anime"].includes(e.category) ? `<button class="btn-secondary btn-xs" data-ep-id="${e.id}" title="Bölümleri Puanla (Isı Haritası)">📊</button>` : ""}
+                      <button class="btn-secondary btn-xs" data-search-id="${e.id}" title="Özel arama motorunda ara">🔎</button>
+                    </div>
+                  </td>
                 </tr>`;
             }).join("")}
           </tbody>
@@ -626,6 +805,8 @@
               ${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : ""}
             </div>
             <span class="poster-status-bar status-${e.status}">${getStatusLabel(e.status, e.category)}</span>
+            ${["series", "anime"].includes(e.category) ? `<button class="poster-ep-btn" data-ep-id="${e.id}" title="Bölümleri Puanla (Isı Haritası)">📊${e.episode_avg_rating > 0 ? ` ${formatNumber(e.episode_avg_rating)}` : ""}</button>` : ""}
+            <button class="poster-search-btn" data-search-id="${e.id}" title="Dışarıda Ara">🔎</button>
             <button class="poster-fav-btn ${e.favorite ? "is-fav" : ""}" data-fav-id="${e.id}" title="Favori">★</button>
           </div>
           <div class="card-body">
@@ -659,6 +840,7 @@
       $("#fProgUnit").value = cat.unit;
     }
     $("#coverPlaceholder .cover-ph-icon").textContent = cat.icon;
+    renderModalSearchStrip();
   }
 
   function updateCoverPreview(url) {
@@ -685,6 +867,10 @@
   }
 
   function openEntryModal(entry = null, defaultCat = null) {
+    if (entry && entry.category === "youtube") {
+      openYoutubeModal(entry);
+      return;
+    }
     state.editingId = entry ? entry.id : null;
     $("#entryForm").reset();
     $("#onlineResults").innerHTML = "";
@@ -713,6 +899,7 @@
       $("#fCoverUrl").value = entry.cover_url || "";
       updateCoverPreview(entry.cover_url || "");
       $("#btnDeleteEntry").style.display = "inline-flex";
+      $("#btnOpenEpisodesFromEntry").style.display = ["series", "anime"].includes(entry.category) ? "inline-flex" : "none";
     } else {
       $("#modalTitle").textContent = "Yeni Kayıt Ekle";
       $("#fId").value = "";
@@ -725,10 +912,12 @@
       $("#fCoverUrl").value = "";
       updateCoverPreview("");
       $("#btnDeleteEntry").style.display = "none";
+      $("#btnOpenEpisodesFromEntry").style.display = "none";
     }
 
     $("#entryModal").classList.add("open");
     $("#entryModal").setAttribute("aria-hidden", "false");
+    renderModalSearchStrip();
     setTimeout(() => $("#fTitle").focus(), 40);
   }
 
@@ -823,20 +1012,30 @@
         resWrap.innerHTML = `<div style="grid-column:1/-1;color:var(--text-muted);font-size:12px">Sonuç bulunamadı. Farklı bir yazımla deneyebilir veya PC'den resim seçebilirsin.</div>`;
         return;
       }
-      resWrap.innerHTML = list.map((r, idx) => `
+      resWrap.innerHTML = list.map((r, idx) => {
+        const ori = r.orientation === "vertical"
+          ? `<span class="ori-badge ori-v">Dikey ✓</span>`
+          : (r.orientation === "horizontal" ? `<span class="ori-badge ori-h">Yatay</span>` : "");
+        const fb = (r.fallback_cover_urls && r.fallback_cover_urls[0]) || r.fallback_cover_url || "";
+        return `
         <button type="button" class="online-item" data-oidx="${idx}">
-          <img src="${esc(r.cover_url ? resolveCoverSrc(r.cover_url) : "")}" alt="" onerror="this.src='${esc(r.fallback_cover_url ? resolveCoverSrc(r.fallback_cover_url) : "")}'" />
+          <div class="online-item-thumb">
+            <img src="${esc(r.cover_url ? resolveCoverSrc(r.cover_url) : "")}" alt="" onerror="if(this.dataset.fb && this.src!==this.dataset.fb){this.src=this.dataset.fb;}" data-fb="${esc(fb ? resolveCoverSrc(fb) : "")}" />
+          </div>
           <div class="online-item-info">
             <div class="online-item-title">${esc(r.title)}</div>
             <div class="online-item-sub">${esc(r.subtitle || "")}</div>
+            ${ori}
           </div>
-        </button>`).join("");
+        </button>`;
+      }).join("");
 
       resWrap.querySelectorAll(".online-item").forEach((el) => {
         el.addEventListener("click", async () => {
           const item = list[Number(el.dataset.oidx)];
           if (!item) return;
           $("#fTitle").value = item.title;
+          renderModalSearchStrip();
           if (item.platform_meta && !$("#fPlatform").value.trim()) {
             $("#fPlatform").value = item.platform_meta;
           }
@@ -844,7 +1043,7 @@
             $("#fProgTotal").value = item.progress_total;
           }
           if (item.cover_url) {
-            toast("Kapak yerel önbelleğe kaydediliyor...", "info");
+            toast("Dikey kapak yerel önbelleğe kaydediliyor...", "info");
             try {
               const cached = await api("/api/covers/cache", {
                 method: "POST",
@@ -852,11 +1051,13 @@
                   url: item.cover_url,
                   fallback_url: item.fallback_cover_url || "",
                   fallback_urls: item.fallback_cover_urls || [],
+                  prefer_vertical: true,
                 }),
               });
               $("#fCoverUrl").value = cached.cover_url;
               updateCoverPreview(cached.cover_url);
-              toast("Kapak ve bilgiler dolduruldu ✓", "success");
+              const label = cached.orientation === "vertical" ? "Dikey kapak kaydedildi ✓" : "Kapak kaydedildi ✓";
+              toast(label, "success");
             } catch {
               $("#fCoverUrl").value = item.cover_url;
               updateCoverPreview(item.cover_url);
@@ -893,6 +1094,1069 @@
       }
     };
     reader.readAsDataURL(file);
+  }
+
+  /* -------------------- Episode Rating & SeriesGraph Heatmap -------------------- */
+
+  const EP_QUICK_SCORES = [0, 3, 5, 6, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+
+  function epTierInfo(rating, watched) {
+    const r = Number(rating) || 0;
+    if (r >= 9.0) return { cls: "ep-tier-awesome", bg: "#38bdf8", fg: "#05101c", label: "Başyapıt" };
+    if (r >= 8.0) return { cls: "ep-tier-great",   bg: "#10b981", fg: "#041510", label: "Çok İyi" };
+    if (r >= 7.0) return { cls: "ep-tier-good",    bg: "#eab308", fg: "#161102", label: "İyi" };
+    if (r >= 5.5) return { cls: "ep-tier-regular", bg: "#f97316", fg: "#180902", label: "Orta" };
+    if (r > 0)    return { cls: "ep-tier-bad",     bg: "#ef4444", fg: "#ffffff", label: "Zayıf" };
+    if (watched)  return { cls: "ep-tier-watched", bg: "#24334d", fg: "#cbd5e1", label: "İzlendi" };
+    return { cls: "ep-tier-unwatched", bg: "#121a2b", fg: "#64748b", label: "İzlenmedi" };
+  }
+
+  function epKey(ep) {
+    return `${ep.season}:${ep.episode_number}`;
+  }
+
+  async function openEpisodesModal(entryId) {
+    try {
+      await loadEpisodeSettings();
+      const data = await api(`/api/entries/${entryId}/episodes`);
+      state.epEntry = data.entry;
+      state.epList = data.episodes || [];
+      state.epStats = data.stats || null;
+      state.epSelectedKey = null;
+
+      // Sync fetch option defaults from saved settings
+      $("#epOptTitles").checked = state.epSettings.fetch_titles !== false;
+      $("#epOptDates").checked = state.epSettings.fetch_dates_runtime !== false;
+      $("#epOptFiller").checked = state.epSettings.fetch_filler !== false;
+      $("#epOptOverwrite").checked = false;
+      $("#epOptSource").value = "auto";
+      $("#epFetchOptsBar").style.display = "none";
+
+      const cat = CATEGORIES[state.epEntry.category] || CATEGORIES.series;
+      $("#epModalTitle").textContent = `${state.epEntry.title}`;
+      $("#epModalSub").textContent = `${cat.icon} ${cat.singular} · Bölüm Isı Haritası & Puanlama`;
+      $("#epHeaderPoster").innerHTML = renderPosterHtml(state.epEntry, true);
+
+      // Suggest sensible next season & count
+      const seasons = [...new Set(state.epList.map((e) => e.season))];
+      $("#epAddSeason").value = String(seasons.length ? Math.max(...seasons) : 1);
+      const defaultCount = state.epList.length === 0 && state.epEntry.progress_total > 0
+        ? Math.min(500, Math.round(state.epEntry.progress_total))
+        : 12;
+      $("#epAddCount").value = String(defaultCount);
+
+      renderEpisodesModal();
+      $("#episodesModal").classList.add("open");
+      $("#episodesModal").setAttribute("aria-hidden", "false");
+    } catch (err) {
+      toast("Bölümler yüklenemedi: " + err.message, "error");
+    }
+  }
+
+  function closeEpisodesModal() {
+    $("#episodesModal").classList.remove("open");
+    $("#episodesModal").setAttribute("aria-hidden", "true");
+    state.epSelectedKey = null;
+  }
+
+  function renderEpisodesModal() {
+    const entry = state.epEntry;
+    const eps = state.epList;
+    const st = state.epStats || { total: 0, watched: 0, rated: 0, avg_rating: 0, best_episode: null, worst_episode: null };
+
+    // View toggle buttons
+    $$("[data-ep-view]").forEach((b) => b.classList.toggle("active", b.dataset.epView === state.epViewMode));
+
+    // Stats Strip
+    const best = st.best_episode;
+    const worst = st.worst_episode;
+    const applyBtnHtml = st.rated > 0
+      ? `<button type="button" class="btn-gold btn-sm" id="btnEpApplyAvg" title="Bölüm ortalamasını ana kaydın genel puanı yap">⭐ Ortalamayı Genel Puana Uygula (${formatNumber(Math.round(st.avg_rating * 2) / 2)})</button>`
+      : "";
+
+    $("#epStatsStrip").innerHTML = `
+      <div class="ep-stat-pills">
+        <span class="ep-stat-pill">📺 İzlendi: <strong>${st.watched} / ${st.total}</strong></span>
+        <span class="ep-stat-pill">⭐ Ort: <strong>${st.rated > 0 ? st.avg_rating.toFixed(2) : "—"}</strong> <small style="color:var(--text-dim)">(${st.rated} puan)</small></span>
+        ${best ? `<span class="ep-stat-pill best">🏆 En İyi: <strong>S${best.season}B${best.episode_number} (${formatNumber(best.rating)})</strong></span>` : ""}
+        ${worst && st.rated > 1 ? `<span class="ep-stat-pill">📉 En Düşük: <strong style="color:#fb7185">S${worst.season}B${worst.episode_number} (${formatNumber(worst.rating)})</strong></span>` : ""}
+      </div>
+      ${applyBtnHtml}
+    `;
+
+    $("#btnEpApplyAvg")?.addEventListener("click", async () => {
+      const rounded = Math.round(st.avg_rating * 2) / 2;
+      try {
+        await api(`/api/entries/${entry.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ rating: rounded }),
+        });
+        toast(`Genel puan ★ ${formatNumber(rounded)} olarak güncellendi ⭐`, "success");
+        await loadEntries();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    // Main Canvas Area
+    const area = $("#epCanvasArea");
+    if (!eps.length) {
+      const totalHint = entry.progress_total > 0 ? Math.min(500, Math.round(entry.progress_total)) : 0;
+      area.innerHTML = `
+        <div class="empty-state" style="padding:28px 16px">
+          <div class="empty-icon">📊</div>
+          <h3>Henüz bölüm eklenmedi</h3>
+          <p>Bölüm isimlerini internetten tek tıkla çekebilir veya yukarıdan sezon &amp; bölüm sayısı girip anında ısı haritanı oluşturabilirsin.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn-primary btn-sm" id="epEmptyFetch">🌐 Bölüm İsimlerini Çek</button>
+            ${totalHint > 0 ? `<button type="button" class="btn-secondary btn-sm" id="epEmptyQuickGen">⚡ ${totalHint} Bölüm Oluştur (Sezon 1)</button>` : ""}
+          </div>
+        </div>`;
+      $("#epEmptyFetch")?.addEventListener("click", fetchOnlineEpisodesForModal);
+      $("#epEmptyQuickGen")?.addEventListener("click", () => bulkAddEpisodes(1, totalHint));
+      $("#epEditorPanel").style.display = "none";
+      return;
+    }
+
+    // Group episodes by season
+    const bySeason = new Map();
+    for (const ep of eps) {
+      if (!bySeason.has(ep.season)) bySeason.set(ep.season, []);
+      bySeason.get(ep.season).push(ep);
+    }
+
+    const seasonsSorted = Array.from(bySeason.keys()).sort((a, b) => a - b);
+
+    area.innerHTML = seasonsSorted.map((sNum) => {
+      const sEps = bySeason.get(sNum);
+      const sRated = sEps.filter((e) => e.rating > 0);
+      const sAvg = sRated.length ? (sRated.reduce((a, e) => a + e.rating, 0) / sRated.length).toFixed(2) : null;
+      const sWatched = sEps.filter((e) => e.watched).length;
+
+      let contentHtml = "";
+      if (state.epViewMode === "heatmap") {
+        contentHtml = `<div class="ep-heatmap-grid">${sEps.map((ep) => {
+          const info = epTierInfo(ep.rating, ep.watched);
+          const key = epKey(ep);
+          const sel = state.epSelectedKey === key ? "selected" : "";
+          const scoreTxt = ep.rating > 0 ? formatNumber(ep.rating) : (ep.watched ? "✓" : "—");
+          const metaParts = [
+            `S${ep.season} B${ep.episode_number}`,
+            ep.title || "",
+            ep.air_date ? `📅 ${formatDateTR(ep.air_date)}` : "",
+            ep.runtime > 0 ? `⏱️ ${ep.runtime} dk` : "",
+            ep.is_filler ? "⚠️ Filler" : (ep.is_recap ? "🔁 Recap" : ""),
+            ep.rating > 0 ? `★ ${formatNumber(ep.rating)}` : "",
+          ].filter(Boolean);
+          const tip = metaParts.join(" · ") + (ep.note ? `\n“${ep.note}”` : "");
+          const flagHtml = ep.is_filler
+            ? `<span class="ep-tile-flag filler">F</span>`
+            : (ep.is_recap ? `<span class="ep-tile-flag recap">R</span>` : "");
+          return `
+            <button type="button" class="ep-tile ${info.cls} ${sel}" data-select-ep="${key}" title="${esc(tip)}">
+              ${flagHtml}
+              ${ep.note ? `<span class="ep-tile-note-dot"></span>` : ""}
+              <span class="ep-tile-num">B${ep.episode_number}</span>
+              <span class="ep-tile-score">${scoreTxt}</span>
+            </button>`;
+        }).join("")}</div>`;
+      } else {
+        contentHtml = `<div class="ep-list-table">${sEps.map((ep) => {
+          const info = epTierInfo(ep.rating, ep.watched);
+          const key = epKey(ep);
+          const sel = state.epSelectedKey === key ? "selected" : "";
+          const metaTags = [
+            ep.air_date ? `<span>📅 ${formatDateTR(ep.air_date)}</span>` : "",
+            ep.runtime > 0 ? `<span>⏱️ ${ep.runtime} dk</span>` : "",
+            ep.is_filler ? `<span class="ep-tag-filler">⚠️ Filler</span>` : "",
+            ep.is_recap ? `<span class="ep-tag-recap">🔁 Recap</span>` : "",
+          ].filter(Boolean).join("");
+          return `
+            <div class="ep-list-row ${sel}" data-select-ep="${key}">
+              <span class="ep-list-score-pill ${info.cls}">${ep.rating > 0 ? formatNumber(ep.rating) : (ep.watched ? "✓" : "—")}</span>
+              <div class="ep-list-info">
+                <div class="ep-list-title"><strong>B${ep.episode_number}</strong>${ep.title ? ` · ${esc(ep.title)}` : ""}</div>
+                ${metaTags ? `<div class="ep-list-meta-tags">${metaTags}</div>` : ""}
+                ${ep.note ? `<div class="ep-list-note">“${esc(ep.note)}”</div>` : ""}
+              </div>
+              <span style="font-size:11.5px;color:${ep.watched ? "var(--success)" : "var(--text-dim)"}">${ep.watched ? "✅ İzlendi" : "İzlenmedi"}</span>
+            </div>`;
+        }).join("")}</div>`;
+      }
+
+      return `
+        <div class="ep-season-block">
+          <div class="ep-season-head">
+            <div class="ep-season-title">
+              <span>Sezon ${sNum}</span>
+              <span style="font-size:11.5px;font-weight:500;color:var(--text-muted)">${sWatched}/${sEps.length} izlendi</span>
+              ${sAvg ? `<span class="ep-season-avg">★ ${sAvg}</span>` : ""}
+            </div>
+            <button type="button" class="btn-ghost btn-xs" data-del-season="${sNum}" title="Sezon ${sNum} bölümlerini sil">Sezonu Sil</button>
+          </div>
+          ${contentHtml}
+        </div>`;
+    }).join("");
+
+    renderEpisodeEditorPanel();
+  }
+
+  function renderEpisodeEditorPanel() {
+    const panel = $("#epEditorPanel");
+    if (!state.epSelectedKey) {
+      panel.style.display = "none";
+      return;
+    }
+    const idx = state.epList.findIndex((e) => epKey(e) === state.epSelectedKey);
+    if (idx < 0) {
+      panel.style.display = "none";
+      return;
+    }
+    const ep = state.epList[idx];
+    panel.style.display = "flex";
+    $("#epEdCode").textContent = `S${ep.season} B${ep.episode_number}`;
+    $("#epEdTitle").value = ep.title || "";
+    $("#epEdNote").value = ep.note || "";
+    $("#epEdAirDate").value = ep.air_date || "";
+    $("#epEdRuntime").value = ep.runtime > 0 ? String(ep.runtime) : "";
+    $("#epEdFiller").checked = Boolean(ep.is_filler);
+    $("#epEdRecap").checked = Boolean(ep.is_recap);
+    $("#epEdWatched").checked = Boolean(ep.watched);
+    $("#epEdScoreSlider").value = String(ep.rating || 0);
+    $("#epEdScoreVal").textContent = ep.rating > 0 ? `★ ${formatNumber(ep.rating)}` : "Puansız";
+    $("#btnEpPrev").disabled = idx <= 0;
+    $("#btnEpNext").disabled = idx >= state.epList.length - 1;
+
+    // Quick Score buttons
+    $("#epQuickScores").innerHTML = EP_QUICK_SCORES.map((val) => {
+      const info = epTierInfo(val, true);
+      const active = Number(ep.rating) === val ? "active" : "";
+      const style = val > 0 ? `background:${info.bg};color:${info.fg};border-color:transparent` : "";
+      return `<button type="button" class="ep-qscore-btn ${active}" style="${style}" data-qscore="${val}">${val === 0 ? "Puansız" : formatNumber(val)}</button>`;
+    }).join("");
+  }
+
+  async function saveSelectedEpisode(overrideRating = null, silentToast = false) {
+    if (!state.epEntry || !state.epSelectedKey) return;
+    const ep = state.epList.find((e) => epKey(e) === state.epSelectedKey);
+    if (!ep) return;
+
+    const rating = overrideRating !== null ? Number(overrideRating) : (parseFloat($("#epEdScoreSlider").value) || 0);
+    const watched = overrideRating !== null && rating > 0 ? true : $("#epEdWatched").checked;
+    const title = $("#epEdTitle").value.trim();
+    const note = $("#epEdNote").value.trim();
+    const air_date = $("#epEdAirDate").value;
+    const runtime = parseInt($("#epEdRuntime").value, 10) || 0;
+    const is_filler = $("#epEdFiller").checked;
+    const is_recap = $("#epEdRecap").checked;
+    const sync_progress = $("#epAutoSyncProg").checked;
+
+    try {
+      const res = await api(`/api/entries/${state.epEntry.id}/episodes/upsert`, {
+        method: "PUT",
+        body: JSON.stringify({
+          season: ep.season,
+          episode_number: ep.episode_number,
+          title,
+          rating,
+          watched,
+          note,
+          air_date,
+          runtime,
+          is_filler,
+          is_recap,
+          sync_progress,
+        }),
+      });
+      state.epEntry = res.entry;
+      state.epList = res.episodes || [];
+      state.epStats = res.stats || null;
+      renderEpisodesModal();
+      await loadEntries();
+      if (!silentToast) toast(`S${ep.season} B${ep.episode_number} kaydedildi ✓`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function bulkAddEpisodes(season, count) {
+    if (!state.epEntry) return;
+    try {
+      const res = await api(`/api/entries/${state.epEntry.id}/episodes/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ season, count }),
+      });
+      state.epEntry = res.entry;
+      state.epList = res.episodes || [];
+      state.epStats = res.stats || null;
+      renderEpisodesModal();
+      await loadEntries();
+      toast(`Sezon ${season} için ${res.added} yeni bölüm eklendi ✓`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function fetchOnlineEpisodesForModal() {
+    if (!state.epEntry) return;
+    const btn = $("#btnEpFetchOnline");
+    btn.disabled = true;
+    btn.textContent = "⏳ Çekiliyor...";
+    try {
+      const res = await api(`/api/entries/${state.epEntry.id}/episodes/fetch-online`, {
+        method: "POST",
+        body: JSON.stringify({
+          fetch_titles: $("#epOptTitles").checked,
+          fetch_dates_runtime: $("#epOptDates").checked,
+          fetch_filler: $("#epOptFiller").checked,
+          overwrite_titles: $("#epOptOverwrite").checked,
+          source: $("#epOptSource").value,
+        }),
+      });
+      state.epEntry = res.entry;
+      state.epList = res.episodes || [];
+      state.epStats = res.stats || null;
+      renderEpisodesModal();
+      await loadEntries();
+      const srcTag = res.source ? ` [${res.source}]` : "";
+      toast(`${res.fetched} bölüm çekildi${srcTag} (${res.added} yeni, ${res.updated_titles} güncel) 🌐`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🌐 Detayları Çek";
+    }
+  }
+
+  async function exportEpisodesHeatmapPng() {
+    if (!state.epEntry || !state.epList.length) {
+      toast("Isı haritası indirmek için önce bölüm ekle.", "error");
+      return;
+    }
+    const btn = $("#btnEpExportPng");
+    btn.disabled = true;
+    btn.textContent = "⏳ Hazırlanıyor...";
+
+    try {
+      const entry = state.epEntry;
+      const eps = state.epList;
+      const st = state.epStats || { total: eps.length, watched: 0, rated: 0, avg_rating: 0, best_episode: null };
+
+      const bySeason = new Map();
+      for (const ep of eps) {
+        if (!bySeason.has(ep.season)) bySeason.set(ep.season, []);
+        bySeason.get(ep.season).push(ep);
+      }
+      const seasons = Array.from(bySeason.keys()).sort((a, b) => a - b);
+
+      const MAX_COLS = 15;
+      const TILE_W = 58;
+      const TILE_H = 48;
+      const TILE_GAP = 7;
+      const LABEL_W = 92;
+      const AVG_W = 84;
+      const PAD = 36;
+      const HEADER_H = 128;
+      const LEGEND_H = 54;
+      const SEASON_GAP = 14;
+
+      const maxRowCols = Math.min(MAX_COLS, Math.max(8, ...seasons.map((s) => bySeason.get(s).length)));
+      const W = Math.max(820, PAD * 2 + LABEL_W + maxRowCols * TILE_W + (maxRowCols - 1) * TILE_GAP + AVG_W + 20);
+
+      const seasonLayouts = seasons.map((sNum) => {
+        const list = bySeason.get(sNum);
+        const lines = Math.max(1, Math.ceil(list.length / MAX_COLS));
+        const h = lines * TILE_H + (lines - 1) * TILE_GAP;
+        const sRated = list.filter((e) => e.rating > 0);
+        const avg = sRated.length ? (sRated.reduce((a, e) => a + e.rating, 0) / sRated.length).toFixed(2) : "—";
+        return { sNum, list, lines, h, avg };
+      });
+
+      const bodyH = seasonLayouts.reduce((a, s) => a + s.h, 0) + Math.max(0, seasonLayouts.length - 1) * SEASON_GAP;
+      const H = PAD + HEADER_H + bodyH + LEGEND_H + PAD;
+
+      const posterImg = entry.cover_url ? await loadImageForCanvas(resolveCoverSrc(entry.cover_url)) : null;
+
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = W * scale;
+      canvas.height = H * scale;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(scale, scale);
+
+      // Background
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, "#080c16");
+      bg.addColorStop(1, "#10192b");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Header poster
+      const px = PAD, py = PAD, pw = 66, ph = 94;
+      ctx.save();
+      drawRoundedRect(ctx, px, py, pw, ph, 8);
+      ctx.clip();
+      if (posterImg) {
+        const ir = posterImg.width / posterImg.height;
+        const cr = pw / ph;
+        let sx = 0, sy = 0, sw = posterImg.width, sh = posterImg.height;
+        if (ir > cr) { sw = posterImg.height * cr; sx = (posterImg.width - sw) / 2; }
+        else { sh = posterImg.width / cr; sy = (posterImg.height - sh) / 2; }
+        ctx.drawImage(posterImg, sx, sy, sw, sh, px, py, pw, ph);
+      } else {
+        const cat = CATEGORIES[entry.category] || CATEGORIES.series;
+        const pg = ctx.createLinearGradient(px, py, px + pw, py + ph);
+        pg.addColorStop(0, cat.grad[0]);
+        pg.addColorStop(1, cat.grad[1]);
+        ctx.fillStyle = pg;
+        ctx.fillRect(px, py, pw, ph);
+      }
+      ctx.restore();
+
+      // Header text
+      const tx = px + pw + 18;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "800 28px 'Segoe UI', sans-serif";
+      const showTitle = entry.title.length > 38 ? entry.title.slice(0, 36) + "…" : entry.title;
+      ctx.fillText(showTitle, tx, py + 4);
+
+      const cat = CATEGORIES[entry.category] || CATEGORIES.series;
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "600 14px 'Segoe UI', sans-serif";
+      const bestTxt = st.best_episode ? `  ·  🏆 En İyi: S${st.best_episode.season}B${st.best_episode.episode_number} (${formatNumber(st.best_episode.rating)})` : "";
+      ctx.fillText(`${cat.singular} Bölüm Isı Haritası  ·  ${st.watched}/${st.total} İzlendi${bestTxt}`, tx, py + 42);
+
+      // Big Average Pill on right
+      if (st.rated > 0) {
+        const bw = 112, bh = 54, bx = W - PAD - bw, by = py + 14;
+        drawRoundedRect(ctx, bx, by, bw, bh, 12);
+        const avgInfo = epTierInfo(st.avg_rating, true);
+        ctx.fillStyle = avgInfo.bg;
+        ctx.fill();
+        ctx.fillStyle = avgInfo.fg;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "900 24px 'Segoe UI', sans-serif";
+        ctx.fillText(`★ ${st.avg_rating.toFixed(1)}`, bx + bw / 2, by + 22);
+        ctx.font = "700 10px 'Segoe UI', sans-serif";
+        ctx.fillText(`${st.rated} BÖLÜM ORT.`, bx + bw / 2, by + 42);
+      }
+
+      // Divider
+      ctx.fillStyle = "rgba(148,163,184,0.18)";
+      ctx.fillRect(PAD, PAD + 110, W - PAD * 2, 1);
+
+      // Season rows
+      let curY = PAD + HEADER_H;
+      for (const sl of seasonLayouts) {
+        // Season label
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "800 16px 'Segoe UI', sans-serif";
+        ctx.fillText(`Sezon ${sl.sNum}`, PAD, curY + TILE_H / 2);
+
+        // Tiles
+        sl.list.forEach((ep, idx) => {
+          const col = idx % MAX_COLS;
+          const line = Math.floor(idx / MAX_COLS);
+          const x = PAD + LABEL_W + col * (TILE_W + TILE_GAP);
+          const y = curY + line * (TILE_H + TILE_GAP);
+          const info = epTierInfo(ep.rating, ep.watched);
+
+          drawRoundedRect(ctx, x, y, TILE_W, TILE_H, 8);
+          ctx.fillStyle = info.bg;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,255,255,0.12)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = info.fg;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = "700 9.5px 'Segoe UI', sans-serif";
+          ctx.globalAlpha = 0.78;
+          ctx.fillText(`B${ep.episode_number}`, x + TILE_W / 2, y + 14);
+          ctx.globalAlpha = 1;
+          ctx.font = "900 16px 'Segoe UI', sans-serif";
+          ctx.fillText(ep.rating > 0 ? formatNumber(ep.rating) : (ep.watched ? "✓" : "—"), x + TILE_W / 2, y + 32);
+        });
+
+        // Season average on right
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#7dd3fc";
+        ctx.font = "800 14px 'Segoe UI', sans-serif";
+        ctx.fillText(sl.avg === "—" ? "—" : `★ ${sl.avg}`, W - PAD, curY + TILE_H / 2);
+
+        curY += sl.h + SEASON_GAP;
+      }
+
+      // Legend footer
+      const legY = H - PAD - 16;
+      const legendItems = [
+        { c: "#38bdf8", t: "9.0+ Başyapıt" },
+        { c: "#10b981", t: "8.0–8.9 Çok İyi" },
+        { c: "#eab308", t: "7.0–7.9 İyi" },
+        { c: "#f97316", t: "5.5–6.9 Orta" },
+        { c: "#ef4444", t: "<5.5 Zayıf" },
+      ];
+      let lx = PAD;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.font = "600 12px 'Segoe UI', sans-serif";
+      for (const li of legendItems) {
+        drawRoundedRect(ctx, lx, legY - 6, 12, 12, 3);
+        ctx.fillStyle = li.c;
+        ctx.fill();
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(li.t, lx + 17, legY);
+        lx += ctx.measureText(li.t).width + 34;
+      }
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#64748b";
+      ctx.fillText("Medya Günlüğü · SeriesGraph Isı Haritası", W - PAD, legY);
+
+      const a = document.createElement("a");
+      const safe = entry.title.toLowerCase().replace(/[^a-z0-9çğıöşü]+/gi, "-").replace(/^-|-$/g, "");
+      a.download = `${safe || "bolumler"}-isi-haritasi.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+      toast("Bölüm Isı Haritası PNG olarak indirildi 📸", "success");
+    } catch (err) {
+      toast("PNG oluşturulamadı: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "📸 Isı Haritası (PNG)";
+    }
+  }
+
+  /* -------------------- YouTube Archive (16:9 + Timestamps) -------------------- */
+
+  function openExternalUrlRaw(url) {
+    if (!url) return;
+    api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) }).catch(() => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+  }
+
+  function parseTimestampToSec(tsStr) {
+    const parts = tsStr.split(":").map((p) => parseInt(p, 10));
+    if (parts.some((n) => isNaN(n) || n < 0)) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return 0;
+  }
+
+  function buildYoutubeTimestampUrl(sourceUrl, seconds) {
+    if (!sourceUrl) return "";
+    try {
+      const u = new URL(sourceUrl);
+      u.searchParams.set("t", `${seconds}s`);
+      return u.toString();
+    } catch {
+      return `${sourceUrl}${sourceUrl.includes("?") ? "&" : "?"}t=${seconds}s`;
+    }
+  }
+
+  function renderTimestampNotesHtml(notes, sourceUrl) {
+    if (!notes) return "";
+    const escaped = esc(notes);
+    if (!sourceUrl) return escaped.replace(/\n/g, "<br/>");
+    return escaped
+      .replace(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/g, (match) => {
+        const secs = parseTimestampToSec(match);
+        const jumpUrl = buildYoutubeTimestampUrl(sourceUrl, secs);
+        return `<button type="button" class="ts-chip" data-yt-open="${esc(jumpUrl)}" title="${match} saniyesinde YouTube'da aç">⏱️ ${match} ↗</button>`;
+      })
+      .replace(/\n/g, "<br/>");
+  }
+
+  function parseTagsList(tagsStr) {
+    return String(tagsStr || "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+  }
+
+  function appendQuickTag(inputSel, tag) {
+    const inp = $(inputSel);
+    const current = parseTagsList(inp.value);
+    if (!current.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+      current.push(tag);
+      inp.value = current.join(", ");
+    }
+  }
+
+  function renderYoutubeView() {
+    const allYt = state.entries.filter((e) => e.category === "youtube");
+
+    // Dynamic tag pills
+    const tagCounts = new Map();
+    for (const v of allYt) {
+      for (const t of parseTagsList(v.tags)) {
+        tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+      }
+    }
+    const tagBar = $("#ytTagBar");
+    if (tagCounts.size > 0) {
+      const sortedTags = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1]);
+      tagBar.innerHTML = `<button type="button" class="pill ${state.ytTag === "all" ? "active" : ""}" data-yt-tag="all">Tümü (${allYt.length})</button>` +
+        sortedTags.map(([t, c]) =>
+          `<button type="button" class="pill ${state.ytTag === t ? "active" : ""}" data-yt-tag="${esc(t)}">#${esc(t)} (${c})</button>`
+        ).join("");
+    } else {
+      tagBar.innerHTML = "";
+      state.ytTag = "all";
+    }
+
+    const q = state.ytSearch.trim().toLowerCase();
+    let list = allYt.filter((v) => {
+      if (state.ytFavOnly && !v.favorite) return false;
+      if (state.ytYear !== "all" && entryYear(v) !== state.ytYear) return false;
+      if (state.ytTag !== "all") {
+        const tags = parseTagsList(v.tags).map((x) => x.toLowerCase());
+        if (!tags.includes(state.ytTag.toLowerCase())) return false;
+      }
+      if (q) {
+        const hay = `${v.title} ${v.platform_meta} ${v.tags} ${v.notes}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sort = state.ytSort;
+    list.sort((a, b) => {
+      if (sort === "rating_desc") return (b.rating - a.rating) || b.id - a.id;
+      if (sort === "date_desc") return (b.end_date || b.start_date || "").localeCompare(a.end_date || a.start_date || "") || b.id - a.id;
+      if (sort === "title_asc") return a.title.localeCompare(b.title, "tr");
+      if (sort === "channel_asc") return (a.platform_meta || "").localeCompare(b.platform_meta || "", "tr");
+      return (b.updated_at || "").localeCompare(a.updated_at || "") || b.id - a.id;
+    });
+
+    $("#ytCountText").textContent = `${list.length} video gösteriliyor`;
+    const grid = $("#ytGrid");
+    if (!list.length) {
+      grid.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">▶️</div>
+          <h3>${allYt.length ? "Filtrelere uyan video yok" : "YouTube arşivin henüz boş"}</h3>
+          <p>Sevdiğin video essay, inceleme, müzik veya komik videoların linkini yapıştır; başlık, kanal ve 16:9 thumbnail otomatik çekilsin!</p>
+          <div class="empty-actions">
+            <button type="button" class="btn-primary" id="ytEmptyAdd">+ İlk YouTube Videosunu Ekle</button>
+          </div>
+        </div>`;
+      $("#ytEmptyAdd")?.addEventListener("click", () => openYoutubeModal());
+      return;
+    }
+
+    grid.innerHTML = list.map((v) => {
+      const tags = parseTagsList(v.tags);
+      const refDate = v.end_date || v.start_date;
+      return `
+        <article class="yt-card" data-open-yt="${v.id}">
+          <div class="yt-thumb-wrap">
+            ${v.cover_url
+              ? `<img src="${esc(resolveCoverSrc(v.cover_url))}" alt="${esc(v.title)}" loading="lazy" />`
+              : `<div class="gen-poster" style="background:${posterGradient(v)}"><div class="gen-poster-top"><span>▶️</span></div><div class="gen-poster-title">${esc(v.title)}</div></div>`}
+            <div class="poster-badges-top">
+              <span class="cat-tag" style="border-color:rgba(239,68,68,0.5)">▶️ YouTube</span>
+              ${v.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(v.rating)}</span>` : ""}
+            </div>
+            ${v.source_url ? `<button type="button" class="yt-play-open" data-yt-open="${esc(v.source_url)}" title="YouTube'da Aç">▶ İzle ↗</button>` : ""}
+            <button type="button" class="poster-fav-btn ${v.favorite ? "is-fav" : ""}" data-fav-id="${v.id}" title="Favori">★</button>
+          </div>
+          <div class="yt-card-body">
+            <div class="yt-card-title">${esc(v.title)}</div>
+            <div class="yt-card-meta">
+              ${v.platform_meta ? `<span>📺 ${esc(v.platform_meta)}</span>` : ""}
+              ${refDate ? `<span>📅 ${formatDateTR(refDate)}</span>` : ""}
+            </div>
+            ${tags.length ? `<div class="yt-tags-row">${tags.map((t) => `<span class="mini-tag">#${esc(t)}</span>`).join("")}</div>` : ""}
+            ${v.notes ? `<div class="yt-notes-box">${renderTimestampNotesHtml(v.notes, v.source_url)}</div>` : ""}
+          </div>
+        </article>`;
+    }).join("");
+  }
+
+  function updateYtThumbPreview(url) {
+    const img = $("#ytThumbImg");
+    const ph = $("#ytThumbPh");
+    if (url) {
+      img.src = resolveCoverSrc(url);
+      img.style.display = "block";
+      ph.style.display = "none";
+      img.onerror = () => { img.style.display = "none"; ph.style.display = "flex"; };
+    } else {
+      img.src = "";
+      img.style.display = "none";
+      ph.style.display = "flex";
+    }
+  }
+
+  function openYoutubeModal(entry = null) {
+    state.editingYtId = entry ? entry.id : null;
+    $("#ytForm").reset();
+    if (entry) {
+      $("#ytModalTitle").textContent = "✏️ YouTube Videosunu Düzenle";
+      $("#ytId").value = entry.id;
+      $("#ytExtId").value = entry.external_id || "";
+      $("#ytUrlInput").value = entry.source_url || "";
+      $("#ytCoverUrl").value = entry.cover_url || "";
+      $("#ytTitle").value = entry.title || "";
+      $("#ytChannel").value = entry.platform_meta || "";
+      $("#ytDate").value = entry.end_date || entry.start_date || "";
+      $("#ytTags").value = entry.tags || "";
+      $("#ytRating").value = entry.rating || 0;
+      $("#ytRatingDisplay").textContent = entry.rating > 0 ? `★ ${formatNumber(entry.rating)} / 10` : "Puansız";
+      $("#ytFavorite").checked = Boolean(entry.favorite);
+      $("#ytNotes").value = entry.notes || "";
+      updateYtThumbPreview(entry.cover_url || "");
+      $("#btnDeleteYt").style.display = "inline-flex";
+    } else {
+      $("#ytModalTitle").textContent = "▶️ YouTube Videosu Ekle";
+      $("#ytId").value = "";
+      $("#ytExtId").value = "";
+      $("#ytDate").value = todayStr();
+      $("#ytRating").value = 0;
+      $("#ytRatingDisplay").textContent = "Puansız";
+      updateYtThumbPreview("");
+      $("#btnDeleteYt").style.display = "none";
+    }
+    $("#youtubeModal").classList.add("open");
+    $("#youtubeModal").setAttribute("aria-hidden", "false");
+    setTimeout(() => $("#ytUrlInput").focus(), 40);
+  }
+
+  function closeYoutubeModal() {
+    $("#youtubeModal").classList.remove("open");
+    $("#youtubeModal").setAttribute("aria-hidden", "true");
+    state.editingYtId = null;
+  }
+
+  async function resolveYoutubeFromModal() {
+    const url = $("#ytUrlInput").value.trim();
+    if (!url) {
+      toast("Önce bir YouTube linki yapıştır.", "error");
+      return;
+    }
+    const btn = $("#btnYtResolve");
+    btn.disabled = true;
+    btn.textContent = "⏳ Çekiliyor...";
+    try {
+      const info = await api("/api/youtube/resolve", {
+        method: "POST",
+        body: JSON.stringify({ url }),
+      });
+      $("#ytUrlInput").value = info.source_url;
+      $("#ytExtId").value = info.external_id || "";
+      if (info.title && !$("#ytTitle").value.trim()) $("#ytTitle").value = info.title;
+      if (info.platform_meta && !$("#ytChannel").value.trim()) $("#ytChannel").value = info.platform_meta;
+      if (info.cover_url) {
+        $("#ytCoverUrl").value = info.cover_url;
+        updateYtThumbPreview(info.cover_url);
+      }
+      toast(info.cached ? "Video bilgileri ve HD thumbnail önbelleğe alındı ✓" : "Video bilgileri dolduruldu ✓", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🌐 Bilgileri Çek";
+    }
+  }
+
+  async function saveYoutubeFromModal(ev) {
+    ev.preventDefault();
+    const dateVal = $("#ytDate").value || todayStr();
+    const payload = {
+      title: $("#ytTitle").value.trim(),
+      category: "youtube",
+      status: "completed",
+      start_date: dateVal,
+      end_date: dateVal,
+      progress_current: 0,
+      progress_total: 0,
+      progress_unit: "dk",
+      rating: parseFloat($("#ytRating").value) || 0,
+      platform_meta: $("#ytChannel").value.trim(),
+      notes: $("#ytNotes").value.trim(),
+      cover_url: $("#ytCoverUrl").value.trim(),
+      source_url: $("#ytUrlInput").value.trim(),
+      tags: $("#ytTags").value.trim(),
+      external_id: $("#ytExtId").value.trim(),
+      favorite: $("#ytFavorite").checked,
+    };
+    if (!payload.title) {
+      toast("Video başlığı gerekli.", "error");
+      return;
+    }
+    try {
+      if (state.editingYtId) {
+        await api(`/api/entries/${state.editingYtId}`, { method: "PUT", body: JSON.stringify(payload) });
+        toast("YouTube kaydı güncellendi ✓", "success");
+      } else {
+        await api("/api/entries", { method: "POST", body: JSON.stringify(payload) });
+        toast("YouTube videosu arşive eklendi ▶️", "success");
+      }
+      closeYoutubeModal();
+      await loadEntries();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  /* -------------------- GIF Vault (Local Cache + Hover Performance Mode) -------------------- */
+
+  async function loadGifs() {
+    try {
+      const res = await api("/api/gifs");
+      state.gifs = res.gifs || [];
+      updateSidebarBadges();
+      if (state.currentView === "gifs") renderGifsView();
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderGifStaticFrame(imgEl) {
+    const canvas = imgEl.parentElement?.querySelector("canvas");
+    if (!canvas || !imgEl.naturalWidth || !imgEl.naturalHeight) return;
+    canvas.width = imgEl.naturalWidth;
+    canvas.height = imgEl.naturalHeight;
+    try {
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(imgEl, 0, 0, canvas.width, canvas.height);
+    } catch {
+      canvas.style.display = "none";
+    }
+  }
+
+  function renderGifsView() {
+    $("#gifPerfMode").checked = state.gifPerfMode;
+    const allGifs = state.gifs;
+
+    const tagCounts = new Map();
+    for (const g of allGifs) {
+      for (const t of parseTagsList(g.tags)) {
+        tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+      }
+    }
+    const tagBar = $("#gifTagBar");
+    if (tagCounts.size > 0) {
+      const sorted = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1]);
+      tagBar.innerHTML = `<button type="button" class="pill ${state.gifTag === "all" ? "active" : ""}" data-gif-filter-tag="all">Tümü (${allGifs.length})</button>` +
+        sorted.map(([t, c]) =>
+          `<button type="button" class="pill ${state.gifTag === t ? "active" : ""}" data-gif-filter-tag="${esc(t)}">#${esc(t)} (${c})</button>`
+        ).join("");
+    } else {
+      tagBar.innerHTML = "";
+      state.gifTag = "all";
+    }
+
+    const q = state.gifSearch.trim().toLowerCase();
+    const list = allGifs.filter((g) => {
+      if (state.gifFavOnly && !g.favorite) return false;
+      if (state.gifTag !== "all") {
+        const tags = parseTagsList(g.tags).map((x) => x.toLowerCase());
+        if (!tags.includes(state.gifTag.toLowerCase())) return false;
+      }
+      if (q && !`${g.title} ${g.tags} ${g.notes}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    $("#gifCountText").textContent = `${list.length} GIF gösteriliyor${state.gifPerfMode ? " · ⚡ Performans Modu Açık (Üzerine gelince oynar)" : ""}`;
+    const grid = $("#gifGrid");
+
+    if (!list.length) {
+      grid.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">🎞️</div>
+          <h3>${allGifs.length ? "Eşleşen GIF bulunamadı" : "GIF Kasan henüz boş"}</h3>
+          <p>PC'den .gif/.webp yükle, Ctrl+V ile yapıştır veya Tenor/Giphy/GIF URL'si ekle; hepsi yerelde güvenle saklansın!</p>
+          <div class="empty-actions">
+            <button type="button" class="btn-primary" id="gifEmptyAdd">+ İlk GIF'ini Ekle</button>
+          </div>
+        </div>`;
+      $("#gifEmptyAdd")?.addEventListener("click", () => openGifModal());
+      return;
+    }
+
+    const perfCls = state.gifPerfMode ? "perf-hover" : "";
+    grid.innerHTML = list.map((g) => {
+      const tags = parseTagsList(g.tags);
+      const src = resolveCoverSrc(g.gif_url);
+      return `
+        <article class="gif-card ${perfCls}" data-open-gif="${g.id}">
+          <div class="gif-stage">
+            <span class="gif-badge-pill">${state.gifPerfMode ? "▶ GIF" : "GIF"}</span>
+            <img src="${esc(src)}" alt="${esc(g.title)}" loading="lazy" class="gif-img" />
+            ${state.gifPerfMode ? `<canvas class="gif-freeze-canvas"></canvas>` : ""}
+            <button type="button" class="poster-fav-btn ${g.favorite ? "is-fav" : ""}" data-gif-fav="${g.id}" title="Favori">★</button>
+          </div>
+          <div class="gif-card-body">
+            <div class="gif-card-head">
+              <div class="gif-card-title" title="${esc(g.title)}">${esc(g.title)}</div>
+            </div>
+            ${tags.length ? `<div class="yt-tags-row">${tags.map((t) => `<span class="mini-tag">#${esc(t)}</span>`).join("")}</div>` : ""}
+            <div class="gif-card-actions">
+              <button type="button" class="btn-secondary btn-xs" data-gif-copy="${g.id}" title="Linki panoya kopyala">📋 Kopyala</button>
+              <a class="btn-secondary btn-xs" href="${esc(src)}" download="${esc(g.title.replace(/[^a-z0-9çğıöşü_-]+/gi, "-") || "animasyon")}.gif" data-gif-dl="1" style="text-decoration:none" title="GIF dosyasını indir">⬇️ İndir</a>
+            </div>
+          </div>
+        </article>`;
+    }).join("");
+
+    if (state.gifPerfMode) {
+      grid.querySelectorAll(".gif-img").forEach((img) => {
+        if (img.complete && img.naturalWidth > 0) renderGifStaticFrame(img);
+        else img.addEventListener("load", () => renderGifStaticFrame(img), { once: true });
+      });
+    }
+  }
+
+  function updateGifPreview(url) {
+    const img = $("#gifPreviewImg");
+    const ph = $("#gifPreviewPh");
+    if (url) {
+      img.src = resolveCoverSrc(url);
+      img.style.display = "block";
+      ph.style.display = "none";
+      img.onerror = () => { img.style.display = "none"; ph.style.display = "flex"; };
+    } else {
+      img.src = "";
+      img.style.display = "none";
+      ph.style.display = "flex";
+    }
+  }
+
+  function openGifModal(gif = null) {
+    state.editingGifId = gif ? gif.id : null;
+    $("#gifForm").reset();
+    if (gif) {
+      $("#gifModalTitle").textContent = "✏️ GIF'i Düzenle";
+      $("#gifId").value = gif.id;
+      $("#gifLocalUrl").value = gif.gif_url;
+      $("#gifRemoteUrl").value = gif.source_url || "";
+      $("#gifTitle").value = gif.title;
+      $("#gifTags").value = gif.tags || "";
+      $("#gifNotes").value = gif.notes || "";
+      $("#gifFavorite").checked = Boolean(gif.favorite);
+      $("#gifWidth").value = gif.width || 0;
+      $("#gifHeight").value = gif.height || 0;
+      updateGifPreview(gif.gif_url);
+      $("#btnDeleteGif").style.display = "inline-flex";
+    } else {
+      $("#gifModalTitle").textContent = "🎞️ Yeni GIF Ekle";
+      $("#gifId").value = "";
+      $("#gifLocalUrl").value = "";
+      $("#gifWidth").value = 0;
+      $("#gifHeight").value = 0;
+      updateGifPreview("");
+      $("#btnDeleteGif").style.display = "none";
+    }
+    $("#gifModal").classList.add("open");
+    $("#gifModal").setAttribute("aria-hidden", "false");
+    setTimeout(() => $("#gifTitle").focus(), 40);
+  }
+
+  function closeGifModal() {
+    $("#gifModal").classList.remove("open");
+    $("#gifModal").setAttribute("aria-hidden", "true");
+    state.editingGifId = null;
+  }
+
+  async function uploadGifFile(file) {
+    if (!file || !file.type.startsWith("image/")) {
+      toast("Lütfen geçerli bir GIF/WebP dosyası seç.", "error");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const res = await api("/api/gifs/upload", {
+          method: "POST",
+          body: JSON.stringify({ data_url: reader.result }),
+        });
+        $("#gifLocalUrl").value = res.gif_url;
+        $("#gifWidth").value = res.width || 0;
+        $("#gifHeight").value = res.height || 0;
+        if (!$("#gifTitle").value.trim() && file.name) {
+          $("#gifTitle").value = file.name.replace(/\.[^.]+$/, "");
+        }
+        updateGifPreview(res.gif_url);
+        toast("GIF yerel kasaya yüklendi ✓", "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function cacheGifFromUrl() {
+    const url = $("#gifRemoteUrl").value.trim();
+    if (!url) {
+      toast("Önce bir GIF URL'si veya Tenor/Giphy linki yapıştır.", "error");
+      return;
+    }
+    const btn = $("#btnGifCacheUrl");
+    btn.disabled = true;
+    btn.textContent = "⏳ İndiriliyor...";
+    try {
+      const res = await api("/api/gifs/cache", {
+        method: "POST",
+        body: JSON.stringify({ url }),
+      });
+      $("#gifLocalUrl").value = res.gif_url;
+      $("#gifWidth").value = res.width || 0;
+      $("#gifHeight").value = res.height || 0;
+      updateGifPreview(res.gif_url);
+      toast("GIF yerelde önbelleğe alındı ✓", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "📥 Önbelleğe Al";
+    }
+  }
+
+  async function saveGifFromModal(ev) {
+    ev.preventDefault();
+    let gifUrl = $("#gifLocalUrl").value.trim();
+    const remoteUrl = $("#gifRemoteUrl").value.trim();
+    if (!gifUrl && remoteUrl) {
+      // Automatically cache remote URL before saving!
+      await cacheGifFromUrl();
+      gifUrl = $("#gifLocalUrl").value.trim() || remoteUrl;
+    }
+    if (!gifUrl) {
+      toast("Lütfen PC'den bir GIF seç veya URL gir.", "error");
+      return;
+    }
+    const payload = {
+      title: $("#gifTitle").value.trim(),
+      gif_url: gifUrl,
+      source_url: remoteUrl,
+      tags: $("#gifTags").value.trim(),
+      notes: $("#gifNotes").value.trim(),
+      favorite: $("#gifFavorite").checked,
+      width: parseInt($("#gifWidth").value, 10) || 0,
+      height: parseInt($("#gifHeight").value, 10) || 0,
+    };
+    try {
+      if (state.editingGifId) {
+        await api(`/api/gifs/${state.editingGifId}`, { method: "PUT", body: JSON.stringify(payload) });
+        toast("GIF güncellendi ✓", "success");
+      } else {
+        await api("/api/gifs", { method: "POST", body: JSON.stringify(payload) });
+        toast("GIF kasaya eklendi 🎞️", "success");
+      }
+      closeGifModal();
+      await loadGifs();
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   /* -------------------- Tier List Builder & PNG Export -------------------- */
@@ -2212,6 +3476,220 @@
 
   /* -------------------- Settings / Backup / Seed -------------------- */
 
+  const SE_SAMPLE_BY_CAT = {
+    game: "Elden Ring",
+    movie: "Dune",
+    series: "Severance",
+    anime: "Frieren",
+    manga: "Bakapple",
+    book: "Dune",
+  };
+
+  async function saveSearchEngines() {
+    try {
+      const res = await api("/api/settings/search-engines", {
+        method: "PUT",
+        body: JSON.stringify({ search_engines: state.searchEngines }),
+      });
+      state.searchEngines = res.search_engines;
+      renderSearchEnginesSettings();
+      toast("Arama motorları kaydedildi ✓", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderSearchEnginesSettings() {
+    const cat = state.settingsSeCategory;
+    $$("#seCatTabs .pill").forEach((p) => {
+      p.classList.toggle("active", p.dataset.seCat === cat);
+    });
+
+    const list = state.searchEngines[cat] || [];
+    const sample = SE_SAMPLE_BY_CAT[cat] || "Ornek";
+    const wrap = $("#seList");
+
+    if (!list.length) {
+      wrap.innerHTML = `<div style="color:var(--text-muted);font-size:13px;padding:12px;border:1px dashed var(--border);border-radius:10px">Bu kategori için arama motoru yok. Aşağıdan yeni bir URL şablonu ekleyebilirsin.</div>`;
+      return;
+    }
+
+    wrap.innerHTML = list.map((eng, idx) => `
+      <div class="se-item" data-se-idx="${idx}">
+        <div class="se-item-main">
+          <div class="se-item-name">
+            <span>${esc(eng.name)}</span>
+            ${idx === 0 ? `<span class="se-primary-badge">Varsayılan</span>` : ""}
+          </div>
+          <div class="se-item-url">${esc(eng.url)}</div>
+          <div class="se-item-preview">Örnek (${esc(sample)}): ${esc(buildSearchUrl(eng.url, sample))}</div>
+        </div>
+        <div class="se-item-actions">
+          <button type="button" class="btn-secondary btn-xs" data-se-test="${idx}" title="Örnek isimle tarayıcıda test et">Test ↗</button>
+          ${idx > 0 ? `<button type="button" class="btn-secondary btn-xs" data-se-move="${idx}" data-dir="-1" title="Yukarı">↑</button>` : ""}
+          ${idx < list.length - 1 ? `<button type="button" class="btn-secondary btn-xs" data-se-move="${idx}" data-dir="1" title="Aşağı">↓</button>` : ""}
+          <button type="button" class="btn-danger-outline btn-xs" data-se-del="${idx}" title="Sil">✕</button>
+        </div>
+      </div>`).join("");
+  }
+
+  async function loadEpisodeSettings() {
+    try {
+      const res = await api("/api/settings/episodes");
+      if (res.settings) {
+        state.epSettings = { ...state.epSettings, ...res.settings };
+      }
+      if ($("#setEpTitles")) {
+        $("#setEpTitles").checked = state.epSettings.fetch_titles !== false;
+        $("#setEpDates").checked = state.epSettings.fetch_dates_runtime !== false;
+        $("#setEpFiller").checked = state.epSettings.fetch_filler !== false;
+        $("#setTmdbKey").value = state.epSettings.tmdb_api_key || "";
+        $("#setTmdbLang").value = state.epSettings.tmdb_language || "tr-TR";
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async function saveEpisodeSettings() {
+    const payload = {
+      fetch_titles: $("#setEpTitles").checked,
+      fetch_dates_runtime: $("#setEpDates").checked,
+      fetch_filler: $("#setEpFiller").checked,
+      tmdb_api_key: $("#setTmdbKey").value.trim(),
+      tmdb_language: $("#setTmdbLang").value,
+    };
+    try {
+      const res = await api("/api/settings/episodes", {
+        method: "PUT",
+        body: JSON.stringify({ settings: payload }),
+      });
+      state.epSettings = res.settings;
+      toast("Bölüm detay ayarları kaydedildi ✓", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadMalSyncStatus() {
+    try {
+      const s = await api("/api/sync/mal/status");
+      if (s.username && !$("#malUsernameInput").value) {
+        $("#malUsernameInput").value = s.username;
+      }
+      const badge = $("#malStatusBadge");
+      if (s.linked_count > 0) {
+        badge.textContent = `${s.linked_count} MAL kaydı bağlı${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`;
+      } else {
+        badge.textContent = "API Key Gerekmez";
+      }
+      const fillBar = $("#malCoverFillBar");
+      if (s.missing_covers > 0) {
+        fillBar.style.display = "flex";
+        $("#malMissingCoverText").textContent = `${s.missing_covers} MAL kaydında kapak eksik`;
+      } else {
+        fillBar.style.display = "none";
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function showMalResult(text, isWarn = false) {
+    const el = $("#malResultBanner");
+    el.textContent = text;
+    el.className = `mal-result-banner${isWarn ? " warn" : ""}`;
+    el.style.display = "block";
+  }
+
+  async function handleMalUsernameSync(ev) {
+    ev.preventDefault();
+    const username = $("#malUsernameInput").value.trim();
+    if (!username) {
+      toast("Lütfen MAL kullanıcı adını yaz.", "error");
+      return;
+    }
+    const include_anime = $("#malIncAnime").checked;
+    const include_manga = $("#malIncManga").checked;
+    const mode = $("#malSyncMode").value;
+
+    const btn = $("#btnMalSyncUser");
+    btn.disabled = true;
+    btn.textContent = "⏳ MAL'dan çekiliyor...";
+    try {
+      const res = await api("/api/sync/mal/username", {
+        method: "POST",
+        body: JSON.stringify({ username, include_anime, include_manga, mode }),
+      });
+      const warnSuffix = res.warnings?.length ? ` (Uyarı: ${res.warnings.join(" | ")})` : "";
+      showMalResult(
+        `✅ ${username} senkronize edildi: ${res.added} yeni eklendi, ${res.updated} güncellendi, ${res.skipped} atlandı (Toplam ${res.total} kayıt).${warnSuffix}`,
+        Boolean(res.warnings?.length)
+      );
+      toast(`MAL senkronizasyonu tamamlandı (${res.added} yeni, ${res.updated} güncel) ✓`, "success");
+      await loadEntries();
+      await loadMalSyncStatus();
+    } catch (err) {
+      showMalResult(`⚠️ ${err.message}`, true);
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🔄 MAL'dan Senkronize Et";
+    }
+  }
+
+  async function handleMalXmlUpload(file) {
+    if (!file) return;
+    const mode = $("#malSyncMode").value;
+    const lbl = $("#lblMalXmlUpload");
+    lbl.style.opacity = "0.65";
+    showMalResult(`⏳ "${file.name}" ayrıştırılıyor...`, false);
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Dosya okunamadı."));
+        reader.readAsDataURL(file);
+      });
+      const res = await api("/api/sync/mal/xml", {
+        method: "POST",
+        body: JSON.stringify({ content_base64: b64, filename: file.name, mode }),
+      });
+      const kind = res.media_type === "manga" ? "Manga" : "Anime";
+      showMalResult(
+        `✅ MAL ${kind} XML aktarıldı: ${res.added} yeni eklendi, ${res.updated} güncellendi, ${res.skipped} atlandı (Toplam ${res.total} kayıt).`
+      );
+      toast(`MAL ${kind} listesi aktarıldı ✓`, "success");
+      await loadEntries();
+      await loadMalSyncStatus();
+    } catch (err) {
+      showMalResult(`⚠️ ${err.message}`, true);
+      toast(err.message, "error");
+    } finally {
+      lbl.style.opacity = "1";
+    }
+  }
+
+  async function handleMalFillCovers() {
+    const btn = $("#btnMalFillCovers");
+    btn.disabled = true;
+    btn.textContent = "⏳ Kapaklar çekiliyor...";
+    try {
+      const res = await api("/api/sync/mal/fill-covers", {
+        method: "POST",
+        body: JSON.stringify({ limit: 12 }),
+      });
+      toast(`${res.filled} dikey kapak indirildi!${res.remaining > 0 ? ` (${res.remaining} kaldı)` : ""}`, "success");
+      await loadEntries();
+      await loadMalSyncStatus();
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🖼️ Eksik Kapakları Çek";
+    }
+  }
+
   async function exportJsonBackup() {
     try {
       const data = await api("/api/export");
@@ -2274,6 +3752,8 @@
         body: JSON.stringify({ mode, data: parsed }),
       });
       toast(`${res.imported_count} kayıt başarıyla içe aktarıldı ✓`, "success");
+      await loadSearchEngines();
+      await loadGifs();
       await loadEntries();
     } catch (err) {
       toast("Yedek yüklenemedi: " + err.message, "error");
@@ -2285,6 +3765,15 @@
       const res = await api("/api/seed-sample", { method: "POST" });
       toast(`${res.added} örnek kayıt eklendi ✨`, "success");
       await loadEntries();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function launchDesktopWidget() {
+    try {
+      await api("/api/launch-widget", { method: "POST" });
+      toast("Masaüstü Widget başlatılıyor 📌", "success");
     } catch (err) {
       toast(err.message, "error");
     }
@@ -2321,6 +3810,7 @@
     $("#btnNewEntry").addEventListener("click", () => openEntryModal());
     $("#btnDashAddActive").addEventListener("click", () => openEntryModal());
     $("#btnDashSeeAll").addEventListener("click", () => switchView("library", "all"));
+    $("#btnLaunchWidgetTop").addEventListener("click", launchDesktopWidget);
     $("#btnQuickAwards").addEventListener("click", () => switchView("awards"));
     $("#btnQuickTierList").addEventListener("click", () => switchView("tierlist"));
 
@@ -2342,17 +3832,32 @@
         $("#globalSearch").select();
       } else if (ev.key === "Escape") {
         closeEntryModal();
+        closeYoutubeModal();
+        closeGifModal();
+        closeEpisodesModal();
         closeAwardModal();
         hideQuickTierPopover();
+        hideSearchPopover();
       }
     });
 
-    // Close popover on outside click
+    // Close popovers on outside click
     document.addEventListener("click", (ev) => {
       const pop = $("#quickTierPopover");
       if (pop.style.display === "block" && !pop.contains(ev.target)) {
         hideQuickTierPopover();
       }
+      const spop = $("#searchEnginePopover");
+      if (spop.style.display === "block" && !spop.contains(ev.target)) {
+        hideSearchPopover();
+      }
+    });
+
+    $("#sepCustomizeBtn").addEventListener("click", () => {
+      const cat = $("#sepCustomizeBtn").dataset.cat;
+      hideSearchPopover();
+      if (cat) state.settingsSeCategory = cat;
+      switchView("settings");
     });
 
     // Library filters
@@ -2394,8 +3899,24 @@
       renderLibrary();
     });
 
-    // Delegated clicks inside main area (open entry, fav toggle, quick +1, quick done, goto cat)
+    // Delegated clicks inside main area (open entry, fav toggle, search, episodes, quick +1, quick done, goto cat)
     $(".main-area").addEventListener("click", async (ev) => {
+      const epBtn = ev.target.closest("[data-ep-id]");
+      if (epBtn) {
+        ev.stopPropagation();
+        openEpisodesModal(Number(epBtn.dataset.epId));
+        return;
+      }
+
+      const searchBtn = ev.target.closest("[data-search-id]");
+      if (searchBtn) {
+        ev.stopPropagation();
+        const id = Number(searchBtn.dataset.searchId);
+        const entry = state.entries.find((e) => e.id === id);
+        if (entry) showSearchPopoverForEntry(entry, ev.clientX, ev.clientY);
+        return;
+      }
+
       const favBtn = ev.target.closest("[data-fav-id]");
       if (favBtn) {
         ev.stopPropagation();
@@ -2496,6 +4017,7 @@
     });
 
     $("#fRating").addEventListener("input", (ev) => updateRatingDisplay(ev.target.value));
+    $("#fTitle").addEventListener("input", renderModalSearchStrip);
     $("#fCoverUrl").addEventListener("input", (ev) => updateCoverPreview(ev.target.value.trim()));
     $("#btnClearCover").addEventListener("click", () => {
       $("#fCoverUrl").value = "";
@@ -2507,14 +4029,19 @@
       ev.target.value = "";
     });
 
-    // Allow pasting screenshot/image directly while modal is open!
+    // Allow pasting screenshot/image directly while Entry or GIF modal is open!
     document.addEventListener("paste", (ev) => {
-      if (!$("#entryModal").classList.contains("open")) return;
+      const entryOpen = $("#entryModal").classList.contains("open");
+      const gifOpen = $("#gifModal").classList.contains("open");
+      if (!entryOpen && !gifOpen) return;
       const items = ev.clipboardData?.items || [];
       for (const item of items) {
         if (item.type.startsWith("image/")) {
           const file = item.getAsFile();
-          if (file) uploadCoverFile(file);
+          if (file) {
+            if (gifOpen) uploadGifFile(file);
+            else uploadCoverFile(file);
+          }
           break;
         }
       }
@@ -2530,6 +4057,135 @@
 
     $("#entryForm").addEventListener("submit", saveEntryFromModal);
     $("#btnDeleteEntry").addEventListener("click", deleteEditingEntry);
+    $("#btnOpenEpisodesFromEntry").addEventListener("click", () => {
+      const id = state.editingId;
+      if (!id) return;
+      closeEntryModal();
+      openEpisodesModal(id);
+    });
+
+    // Episodes Modal events
+    $("#btnCloseEpisodesModal").addEventListener("click", closeEpisodesModal);
+    $("#episodesModal").addEventListener("click", (ev) => {
+      if (ev.target === $("#episodesModal")) closeEpisodesModal();
+    });
+    $("#btnEpExportPng").addEventListener("click", exportEpisodesHeatmapPng);
+    $("#btnEpFetchOnline").addEventListener("click", fetchOnlineEpisodesForModal);
+    $("#btnEpToggleFetchOpts").addEventListener("click", () => {
+      const bar = $("#epFetchOptsBar");
+      bar.style.display = bar.style.display === "none" ? "flex" : "none";
+    });
+    $("#btnEpBulkAdd").addEventListener("click", () => {
+      const s = Math.max(1, parseInt($("#epAddSeason").value, 10) || 1);
+      const c = Math.max(1, Math.min(500, parseInt($("#epAddCount").value, 10) || 12));
+      bulkAddEpisodes(s, c);
+    });
+    $$("[data-ep-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.epViewMode = btn.dataset.epView;
+        renderEpisodesModal();
+      });
+    });
+    $("#epCanvasArea").addEventListener("click", async (ev) => {
+      const delSeason = ev.target.closest("[data-del-season]");
+      if (delSeason && state.epEntry) {
+        const sNum = delSeason.dataset.delSeason;
+        if (!confirm(`Sezon ${sNum} içindeki tüm bölüm puanları silinsin mi?`)) return;
+        try {
+          const res = await api(`/api/entries/${state.epEntry.id}/episodes?season=${sNum}`, { method: "DELETE" });
+          state.epEntry = res.entry;
+          state.epList = res.episodes || [];
+          state.epStats = res.stats || null;
+          state.epSelectedKey = null;
+          renderEpisodesModal();
+          await loadEntries();
+          toast(`Sezon ${sNum} silindi.`, "info");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+        return;
+      }
+      const tile = ev.target.closest("[data-select-ep]");
+      if (tile) {
+        state.epSelectedKey = tile.dataset.selectEp;
+        renderEpisodesModal();
+      }
+    });
+    $("#epQuickScores").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-qscore]");
+      if (!btn) return;
+      const val = Number(btn.dataset.qscore);
+      $("#epEdScoreSlider").value = String(val);
+      $("#epEdScoreVal").textContent = val > 0 ? `★ ${formatNumber(val)}` : "Puansız";
+      if (val > 0) $("#epEdWatched").checked = true;
+      saveSelectedEpisode(val, true);
+    });
+    $("#epEdScoreSlider").addEventListener("input", (ev) => {
+      const v = parseFloat(ev.target.value) || 0;
+      $("#epEdScoreVal").textContent = v > 0 ? `★ ${formatNumber(v)}` : "Puansız";
+      if (v > 0) $("#epEdWatched").checked = true;
+    });
+    $("#btnEpSaveOne").addEventListener("click", () => saveSelectedEpisode(null, false));
+    $("#epEdNote").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        saveSelectedEpisode(null, false);
+      }
+    });
+    $("#btnEpPrev").addEventListener("click", () => {
+      const idx = state.epList.findIndex((e) => epKey(e) === state.epSelectedKey);
+      if (idx > 0) {
+        state.epSelectedKey = epKey(state.epList[idx - 1]);
+        renderEpisodesModal();
+      }
+    });
+    $("#btnEpNext").addEventListener("click", () => {
+      const idx = state.epList.findIndex((e) => epKey(e) === state.epSelectedKey);
+      if (idx >= 0 && idx < state.epList.length - 1) {
+        state.epSelectedKey = epKey(state.epList[idx + 1]);
+        renderEpisodesModal();
+      }
+    });
+    $("#btnEpMarkUpTo").addEventListener("click", async () => {
+      if (!state.epEntry || !state.epSelectedKey) return;
+      const ep = state.epList.find((e) => epKey(e) === state.epSelectedKey);
+      if (!ep) return;
+      try {
+        const res = await api(`/api/entries/${state.epEntry.id}/episodes/mark-up-to`, {
+          method: "POST",
+          body: JSON.stringify({
+            season: ep.season,
+            episode_number: ep.episode_number,
+            sync_progress: $("#epAutoSyncProg").checked,
+          }),
+        });
+        state.epEntry = res.entry;
+        state.epList = res.episodes || [];
+        state.epStats = res.stats || null;
+        renderEpisodesModal();
+        await loadEntries();
+        toast(`S${ep.season} B${ep.episode_number}'e kadar tüm bölümler izlendi işaretlendi ✅`, "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    $("#btnEpDeleteOne").addEventListener("click", async () => {
+      if (!state.epEntry || !state.epSelectedKey) return;
+      const ep = state.epList.find((e) => epKey(e) === state.epSelectedKey);
+      if (!ep || !confirm(`S${ep.season} B${ep.episode_number} silinsin mi?`)) return;
+      try {
+        const res = await api(`/api/entries/${state.epEntry.id}/episodes?season=${ep.season}&episode=${ep.episode_number}`, { method: "DELETE" });
+        state.epEntry = res.entry;
+        state.epList = res.episodes || [];
+        state.epStats = res.stats || null;
+        state.epSelectedKey = null;
+        renderEpisodesModal();
+        await loadEntries();
+        toast("Bölüm silindi.", "info");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
 
     // Tier list toolbar events
     $("#tierYear").addEventListener("change", (ev) => {
@@ -2671,6 +4327,228 @@
       renderStats();
     });
 
+    // Settings — Search Engines (Issue #3)
+    $$("#seCatTabs .pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        state.settingsSeCategory = pill.dataset.seCat;
+        renderSearchEnginesSettings();
+      });
+    });
+
+    $("#seAddForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const cat = state.settingsSeCategory;
+      const name = $("#seNewName").value.trim();
+      const url = $("#seNewUrl").value.trim();
+      if (!url) return;
+      if (!/^https?:\/\//i.test(url)) {
+        toast("URL http:// veya https:// ile başlamalı.", "error");
+        return;
+      }
+      const list = [...(state.searchEngines[cat] || [])];
+      list.push({
+        id: `se_${cat}_${Date.now().toString(36)}`,
+        name: name || url.replace(/^https?:\/\/(www\.)?/i, "").split("/")[0],
+        url,
+      });
+      state.searchEngines[cat] = list;
+      $("#seNewName").value = "";
+      $("#seNewUrl").value = "";
+      await saveSearchEngines();
+    });
+
+    $("#seList").addEventListener("click", async (ev) => {
+      const cat = state.settingsSeCategory;
+      const list = [...(state.searchEngines[cat] || [])];
+
+      const testBtn = ev.target.closest("[data-se-test]");
+      if (testBtn) {
+        const eng = list[Number(testBtn.dataset.seTest)];
+        if (eng) openExternalSearch(eng, SE_SAMPLE_BY_CAT[cat] || "Test");
+        return;
+      }
+
+      const moveBtn = ev.target.closest("[data-se-move]");
+      if (moveBtn) {
+        const idx = Number(moveBtn.dataset.seMove);
+        const nextIdx = idx + Number(moveBtn.dataset.dir);
+        if (nextIdx >= 0 && nextIdx < list.length) {
+          [list[idx], list[nextIdx]] = [list[nextIdx], list[idx]];
+          state.searchEngines[cat] = list;
+          await saveSearchEngines();
+        }
+        return;
+      }
+
+      const delBtn = ev.target.closest("[data-se-del]");
+      if (delBtn) {
+        const idx = Number(delBtn.dataset.seDel);
+        list.splice(idx, 1);
+        state.searchEngines[cat] = list;
+        await saveSearchEngines();
+      }
+    });
+
+    $("#btnResetSearchEngines").addEventListener("click", async () => {
+      const cat = state.settingsSeCategory;
+      if (!confirm(`${CATEGORIES[cat].label} kategorisinin arama motorları varsayılanlara döndürülsün mü?`)) return;
+      state.searchEngines[cat] = structuredClone(state.defaultSearchEngines[cat] || []);
+      await saveSearchEngines();
+    });
+
+    // YouTube Archive events
+    $("#btnNewYoutube").addEventListener("click", () => openYoutubeModal());
+    $("#ytSearchInput").addEventListener("input", (ev) => { state.ytSearch = ev.target.value; renderYoutubeView(); });
+    $("#ytYearFilter").addEventListener("change", (ev) => { state.ytYear = ev.target.value; renderYoutubeView(); });
+    $("#ytSort").addEventListener("change", (ev) => { state.ytSort = ev.target.value; renderYoutubeView(); });
+    $("#ytFavOnly").addEventListener("change", (ev) => { state.ytFavOnly = ev.target.checked; renderYoutubeView(); });
+    $("#ytTagBar").addEventListener("click", (ev) => {
+      const pill = ev.target.closest("[data-yt-tag]");
+      if (pill) { state.ytTag = pill.dataset.ytTag; renderYoutubeView(); }
+    });
+    $("#ytGrid").addEventListener("click", (ev) => {
+      const openLink = ev.target.closest("[data-yt-open]");
+      if (openLink) {
+        ev.stopPropagation();
+        openExternalUrlRaw(openLink.dataset.ytOpen);
+        return;
+      }
+      if (ev.target.closest("[data-fav-id]")) return; // handled by main-area delegate
+      const card = ev.target.closest("[data-open-yt]");
+      if (card) {
+        const entry = state.entries.find((e) => e.id === Number(card.dataset.openYt));
+        if (entry) openYoutubeModal(entry);
+      }
+    });
+    $("#btnCloseYtModal").addEventListener("click", closeYoutubeModal);
+    $("#btnCancelYtModal").addEventListener("click", closeYoutubeModal);
+    $("#youtubeModal").addEventListener("click", (ev) => { if (ev.target === $("#youtubeModal")) closeYoutubeModal(); });
+    $("#btnYtResolve").addEventListener("click", resolveYoutubeFromModal);
+    $("#ytUrlInput").addEventListener("paste", () => {
+      setTimeout(() => {
+        if (!$("#ytTitle").value.trim() && /youtu\.?be/i.test($("#ytUrlInput").value)) {
+          resolveYoutubeFromModal();
+        }
+      }, 80);
+    });
+    $("#ytCoverUrl").addEventListener("input", (ev) => updateYtThumbPreview(ev.target.value.trim()));
+    $("#ytRating").addEventListener("input", (ev) => {
+      const n = parseFloat(ev.target.value) || 0;
+      $("#ytRatingDisplay").textContent = n > 0 ? `★ ${formatNumber(n)} / 10` : "Puansız";
+    });
+    $("#ytQuickTags").addEventListener("click", (ev) => {
+      const chip = ev.target.closest("[data-add-tag]");
+      if (chip) appendQuickTag("#ytTags", chip.dataset.addTag);
+    });
+    $("#ytForm").addEventListener("submit", saveYoutubeFromModal);
+    $("#btnDeleteYt").addEventListener("click", async () => {
+      if (!state.editingYtId) return;
+      if (!confirm("Bu YouTube kaydı kalıcı olarak silinsin mi?")) return;
+      try {
+        await api(`/api/entries/${state.editingYtId}`, { method: "DELETE" });
+        toast("YouTube kaydı silindi.", "info");
+        closeYoutubeModal();
+        await loadEntries();
+      } catch (err) { toast(err.message, "error"); }
+    });
+
+    // GIF Vault events
+    $("#btnNewGif").addEventListener("click", () => openGifModal());
+    $("#gifSearchInput").addEventListener("input", (ev) => { state.gifSearch = ev.target.value; renderGifsView(); });
+    $("#gifFavOnly").addEventListener("change", (ev) => { state.gifFavOnly = ev.target.checked; renderGifsView(); });
+    $("#gifPerfMode").addEventListener("change", (ev) => {
+      state.gifPerfMode = ev.target.checked;
+      localStorage.setItem("medya_gif_perf", state.gifPerfMode ? "1" : "0");
+      renderGifsView();
+    });
+    $("#gifTagBar").addEventListener("click", (ev) => {
+      const pill = ev.target.closest("[data-gif-filter-tag]");
+      if (pill) { state.gifTag = pill.dataset.gifFilterTag; renderGifsView(); }
+    });
+    $("#gifGrid").addEventListener("click", async (ev) => {
+      if (ev.target.closest("[data-gif-dl]")) {
+        ev.stopPropagation();
+        return;
+      }
+      const favBtn = ev.target.closest("[data-gif-fav]");
+      if (favBtn) {
+        ev.stopPropagation();
+        const gid = Number(favBtn.dataset.gifFav);
+        const g = state.gifs.find((x) => x.id === gid);
+        if (!g) return;
+        await api(`/api/gifs/${gid}`, { method: "PATCH", body: JSON.stringify({ favorite: !g.favorite }) });
+        await loadGifs();
+        return;
+      }
+      const copyBtn = ev.target.closest("[data-gif-copy]");
+      if (copyBtn) {
+        ev.stopPropagation();
+        const g = state.gifs.find((x) => x.id === Number(copyBtn.dataset.gifCopy));
+        if (!g) return;
+        const textToCopy = g.source_url || (window.location.origin + g.gif_url);
+        try {
+          await navigator.clipboard.writeText(textToCopy);
+          toast("GIF bağlantısı panoya kopyalandı 📋", "success");
+        } catch {
+          prompt("Bağlantıyı kopyala:", textToCopy);
+        }
+        return;
+      }
+      const card = ev.target.closest("[data-open-gif]");
+      if (card) {
+        const g = state.gifs.find((x) => x.id === Number(card.dataset.openGif));
+        if (g) openGifModal(g);
+      }
+    });
+    $("#btnCloseGifModal").addEventListener("click", closeGifModal);
+    $("#btnCancelGifModal").addEventListener("click", closeGifModal);
+    $("#gifModal").addEventListener("click", (ev) => { if (ev.target === $("#gifModal")) closeGifModal(); });
+    $("#btnGifCacheUrl").addEventListener("click", cacheGifFromUrl);
+    $("#gifFileInput").addEventListener("change", (ev) => {
+      if (ev.target.files?.[0]) uploadGifFile(ev.target.files[0]);
+      ev.target.value = "";
+    });
+    $("#gifQuickTags").addEventListener("click", (ev) => {
+      const chip = ev.target.closest("[data-gif-tag]");
+      if (chip) appendQuickTag("#gifTags", chip.dataset.gifTag);
+    });
+    $("#gifForm").addEventListener("submit", saveGifFromModal);
+    $("#btnDeleteGif").addEventListener("click", async () => {
+      if (!state.editingGifId) return;
+      if (!confirm("Bu GIF kalıcı olarak silinsin mi?")) return;
+      try {
+        await api(`/api/gifs/${state.editingGifId}`, { method: "DELETE" });
+        toast("GIF silindi.", "info");
+        closeGifModal();
+        await loadGifs();
+      } catch (err) { toast(err.message, "error"); }
+    });
+
+    // Settings — MyAnimeList Sync (Issue #1)
+    $("#malUsernameForm").addEventListener("submit", handleMalUsernameSync);
+    $("#inputMalXml").addEventListener("change", (ev) => {
+      handleMalXmlUpload(ev.target.files?.[0]);
+      ev.target.value = "";
+    });
+    $("#btnOpenMalExportPage").addEventListener("click", async () => {
+      const url = "https://myanimelist.net/panel.php?go=export";
+      try {
+        await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
+      } catch {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    });
+    $("#btnMalFillCovers").addEventListener("click", handleMalFillCovers);
+    $("#btnSaveEpSettings").addEventListener("click", saveEpisodeSettings);
+    $("#btnOpenTmdbPage").addEventListener("click", async () => {
+      const url = "https://www.themoviedb.org/settings/api";
+      try {
+        await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
+      } catch {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    });
+
     // Settings
     $("#btnExportJson").addEventListener("click", exportJsonBackup);
     $("#btnExportCsv").addEventListener("click", exportCsvBackup);
@@ -2683,6 +4561,7 @@
       ev.target.value = "";
     });
     $("#btnSeedSamples").addEventListener("click", seedSampleData);
+    $("#btnLaunchWidgetSettings").addEventListener("click", launchDesktopWidget);
     $("#btnShutdownApp").addEventListener("click", shutdownServer);
   }
 
@@ -2691,6 +4570,8 @@
   async function init() {
     bindGlobalEvents();
     try {
+      await loadSearchEngines();
+      await loadGifs();
       await loadEntries();
     } catch (err) {
       toast("Sunucuya bağlanılamadı: " + err.message, "error");
