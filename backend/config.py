@@ -99,7 +99,7 @@ DEFAULT_BROWSER_SETTINGS = {
     "app_window_engine": "auto",   # "auto" | "chromium" | "webview" | "browser"
     "app_browser": "auto",         # "auto" or detected browser id (zen, firefox, edge, chrome, ...)
     "external_browser": "system",  # "system" or detected browser id
-    "oauth_browser": "auto",       # "auto" | "chromium_clean" | "webview" | "system" | browser id
+    "oauth_browser": "system",     # "system" (mevcut oturum & reCAPTCHA uyumlu) | browser id | "chromium_clean" | "webview"
 }
 
 

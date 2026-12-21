@@ -622,7 +622,9 @@ def sanitize_browser_settings(raw: Any) -> dict[str, Any]:
     cfg["app_window_engine"] = eng if eng in ("auto", "chromium", "webview", "browser") else "auto"
     cfg["app_browser"] = _clean_browser_id(raw.get("app_browser"), "auto")
     cfg["external_browser"] = _clean_browser_id(raw.get("external_browser"), "system")
-    cfg["oauth_browser"] = _clean_browser_id(raw.get("oauth_browser"), "auto")
+    oauth_raw = _clean_browser_id(raw.get("oauth_browser"), "system")
+    # Eski "auto" (izole pencere) varsayılanını reCAPTCHA döngüsünü önlemek için normal sistem tarayıcısına geçir
+    cfg["oauth_browser"] = "system" if oauth_raw == "auto" else oauth_raw
     return cfg
 
 

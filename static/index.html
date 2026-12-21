@@ -627,11 +627,14 @@
                 <button type="button" class="btn-ghost btn-xs" id="btnCopyMalRedirect" title="Redirect URI kopyala">📋</button>
               </div>
               <div class="mal-oauth-actions">
-                <button type="button" class="btn-secondary btn-xs" id="btnMalOauthConnect">🔐 MAL Hesabını Bağla (OAuth2)</button>
+                <button type="button" class="btn-ghost btn-xs" id="btnMalOpenLogin" title="Adım 1: Normal tarayıcında MyAnimeList oturumunu aç (reCAPTCHA şifre döngüsünü tamamen atlar)">① MAL'da Oturum Aç</button>
+                <button type="button" class="btn-primary btn-xs" id="btnMalOauthConnect" title="Adım 2: Oturum açık tarayıcıda doğrudan MAL izin (Allow) ekranını aç">② İzin Sayfasını Aç (OAuth2)</button>
+                <button type="button" class="btn-secondary btn-xs" id="btnMalDiagnose" title="reCAPTCHA erişimi, Cloudflare, port ve son OAuth denemesini teşhis et">🩺 Giriş &amp; reCAPTCHA Teşhisi</button>
                 <button type="button" class="btn-secondary btn-xs" id="btnMalPushAll" style="display:none" title="Yerel MAL kayıtlarını MyAnimeList'e gönder">⬆️ Değişiklikleri MAL'a Gönder</button>
                 <button type="button" class="btn-danger-outline btn-xs" id="btnMalOauthDisconnect" style="display:none">Bağlantıyı Kes</button>
               </div>
             </div>
+            <div id="malDiagPanel" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.2);font-size:12.5px;line-height:1.5"></div>
           </div>
 
           <div class="mal-sync-grid">
@@ -756,7 +759,7 @@
 
           <div class="panel">
             <h2>🌐 Tarayıcı &amp; Pencere Ayarları</h2>
-            <p class="panel-sub"><strong>Zen Browser, Firefox, LibreWolf, Floorp, Chrome, Edge, Brave, Opera, Vivaldi, Arc</strong> ve dahili <strong>WebView2</strong> dahil tüm tarayıcıları destekler. OAuth2 girişlerinde çerez/container döngüsünü önlemek için izole temiz pencere kullanılır.</p>
+            <p class="panel-sub"><strong>Zen Browser, Firefox, LibreWolf, Floorp, Chrome, Edge, Brave, Opera, Vivaldi, Arc</strong> ve dahili <strong>WebView2</strong> desteklenir. MAL giriş sayfası görünmez <strong>Google reCAPTCHA v3</strong> kullandığı için OAuth2 varsayılan olarak <strong>oturumunun açık olduğu normal tarayıcında</strong> açılır.</p>
             <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px" id="detectedBrowsersSummary">Kurulu tarayıcılar taranıyor...</div>
             <div style="display:grid;gap:8px;margin-bottom:10px">
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
@@ -781,12 +784,11 @@
                 </select>
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
-                <span>MAL OAuth2 Giriş Penceresi</span>
+                <span>MAL OAuth2 Giriş Tarayıcısı</span>
                 <select id="setOauthBrowser" class="select-input text-sm">
-                  <option value="auto">🛡️ Otomatik Temiz Pencere (Zen/Firefox çerez sorunsuz)</option>
-                  <option value="chromium_clean">⚡ İzole Chromium Penceresi (Eklentisiz)</option>
-                  <option value="webview">🪟 Dahili WebView2 Penceresi</option>
-                  <option value="system">🌐 Sistem Varsayılan Tarayıcısı</option>
+                  <option value="system">🌐 Sistem Varsayılan Tarayıcısı (Önerilen — Mevcut Oturum &amp; reCAPTCHA Uyumlu)</option>
+                  <option value="chromium_clean">⚡ İzole Chromium Penceresi (İsteğe Bağlı — Çerezsiz)</option>
+                  <option value="webview">🪟 Dahili WebView2 Penceresi (İsteğe Bağlı — Çerezsiz)</option>
                 </select>
               </label>
             </div>

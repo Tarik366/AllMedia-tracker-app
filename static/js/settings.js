@@ -12,9 +12,11 @@ let browserInfoCache = {
     app_window_engine: "auto",
     app_browser: "auto",
     external_browser: "system",
-    oauth_browser: "auto",
+    oauth_browser: "system",
   },
 };
+
+let malOauthPollTimer = null;
 
 function escOpt(str) {
   return String(str || "")
@@ -67,15 +69,12 @@ async function loadBrowserSettings() {
     const oauthSel = $("#setOauthBrowser");
     if (oauthSel) {
       oauthSel.innerHTML =
-        `<option value="auto">🛡️ Otomatik Temiz Pencere (Zen/Firefox çerez sorunsuz)</option>` +
-        `<option value="chromium_clean">⚡ İzole Chromium Penceresi (Eklentisiz)</option>` +
-        `<option value="webview">🪟 Dahili WebView2 Penceresi${browserInfoCache.has_pywebview ? "" : " (pywebview gerekir)"}</option>` +
-        `<option value="system">🌐 Sistem Varsayılan Tarayıcısı</option>` +
-        installed.map((b) => {
-          const modeHint = b.family === "gecko" ? "Gizli Pencere" : (b.supports_app_mode ? "Temiz Pencere" : "Normal");
-          return `<option value="${escOpt(b.id)}">${escOpt(b.name)} (${modeHint})</option>`;
-        }).join("");
-      oauthSel.value = cfg.oauth_browser || "auto";
+        `<option value="system">🌐 Sistem Varsayılan Tarayıcısı (Önerilen — Mevcut Oturum &amp; reCAPTCHA Uyumlu)</option>` +
+        installed.map((b) => `<option value="${escOpt(b.id)}">${escOpt(b.name)} (Normal Profil — Mevcut Oturum)</option>`).join("") +
+        `<option value="chromium_clean">⚡ İzole Chromium Penceresi (İsteğe Bağlı — Çerezsiz)</option>` +
+        `<option value="webview">🪟 Dahili WebView2 Penceresi (İsteğe Bağlı — Çerezsiz)</option>`;
+      const savedOauth = (!cfg.oauth_browser || cfg.oauth_browser === "auto") ? "system" : cfg.oauth_browser;
+      oauthSel.value = savedOauth;
     }
     return browserInfoCache;
   } catch {
@@ -88,7 +87,7 @@ async function saveBrowserSettings() {
     app_window_engine: $("#setAppWindowEngine")?.value || "auto",
     app_browser: $("#setAppBrowser")?.value || "auto",
     external_browser: $("#setExternalBrowser")?.value || "system",
-    oauth_browser: $("#setOauthBrowser")?.value || "auto",
+    oauth_browser: $("#setOauthBrowser")?.value || "system",
   };
   try {
     await api("/api/settings/browsers", {
@@ -199,6 +198,9 @@ async function loadMalSyncStatus() {
     if ($("#btnClearMalApi")) {
       $("#btnClearMalApi").style.display = (apiCfg.has_client_id || apiCfg.has_client_secret || apiCfg.oauth_connected) ? "inline-flex" : "none";
     }
+    if ($("#btnMalOpenLogin")) {
+      $("#btnMalOpenLogin").style.display = apiCfg.oauth_connected ? "none" : "inline-flex";
+    }
     if ($("#btnMalOauthConnect")) {
       $("#btnMalOauthConnect").style.display = apiCfg.oauth_connected ? "none" : "inline-flex";
     }
@@ -292,6 +294,127 @@ async function clearMalApiCredentials() {
   }
 }
 
+function formatAttemptStageBadge(stage) {
+  switch (stage) {
+    case "connected":
+      return `<span style="color:#4ade80;font-weight:700">✅ Bağlandı</span>`;
+    case "waiting_for_callback":
+      return `<span style="color:#fbbf24;font-weight:700">⏳ Callback Bekleniyor</span>`;
+    case "mal_returned_error":
+      return `<span style="color:#f87171;font-weight:700">❌ MAL İzin Hatası Döndürdü</span>`;
+    case "state_mismatch_or_expired":
+      return `<span style="color:#fb923c;font-weight:700">⚠️ Eski / Süresi Dolmuş Sekme</span>`;
+    case "token_exchange_failed":
+      return `<span style="color:#f87171;font-weight:700">❌ Token Takası Başarısız</span>`;
+    default:
+      return `<span style="color:#94a3b8">${escOpt(stage || "Beklemede")}</span>`;
+  }
+}
+
+function renderOauthAttemptBoxHtml(attempt) {
+  if (!attempt) return "";
+  const cbText = attempt.callback_received
+    ? `<span style="color:#4ade80">Ulaştı ✓</span> (${escOpt((attempt.callback_at || "").slice(11, 19))})`
+    : `<span style="color:#fbbf24">Henüz gelmedi (${Number(attempt.elapsed_sec || 0)} sn)</span>`;
+  const isoBadge = attempt.isolated_mode
+    ? ` <span style="color:#fb923c;font-size:11px">(İzole/Çerezsiz Pencere)</span>`
+    : "";
+  const errLine = attempt.error_detail
+    ? `<div style="margin-top:4px;color:#fca5a5;font-family:monospace;font-size:11.5px">MAL Yanıtı: ${escOpt(attempt.error_detail)}</div>`
+    : "";
+  return `
+    <div style="display:flex;flex-direction:column;gap:5px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div><strong>📡 Son OAuth2 Denemesi:</strong> ${formatAttemptStageBadge(attempt.stage)}</div>
+        <div style="font-size:11.5px;color:var(--text-muted)">Tarayıcı: <strong>${escOpt(attempt.browser_used || "Sistem")}</strong>${isoBadge} · Callback: ${cbText}</div>
+      </div>
+      <div style="color:#e2e8f0">${escOpt(attempt.diagnosis_tr || "")}</div>
+      ${errLine}
+    </div>`;
+}
+
+async function openMalLoginStep1() {
+  try {
+    const res = await api("/api/sync/mal/oauth/open-login", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    const label = res.opened_with?.label || "Tarayıcı";
+    showMalResult(
+      `① MyAnimeList giriş sayfası (${label}) açıldı. Tarayıcıda hesabına giriş yaptıktan (veya zaten oturumunun açık olduğunu gördükten) sonra "② İzin Sayfasını Aç (OAuth2)" butonuna tıkla — şifre ekranına hiç uğramadan doğrudan Allow (İzin Ver) sayfası açılacak!`,
+      false
+    );
+    toast(`MAL giriş sayfası açıldı (${label}) 🔐`, "info");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function runMalOauthDiagnostics() {
+  const panel = $("#malDiagPanel");
+  const btn = $("#btnMalDiagnose");
+  const cidTyped = ($("#malApiClientId")?.value || "").trim();
+  const csecTyped = ($("#malApiClientSecret")?.value || "").trim();
+  const ruriTyped = ($("#malRedirectUriInput")?.value || "").trim();
+  if (cidTyped || csecTyped || ruriTyped) {
+    await saveMalApiSettings(true);
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Teşhis ediliyor...";
+  }
+  if (panel) {
+    panel.style.display = "block";
+    panel.innerHTML = `<span style="color:var(--text-muted)">🩺 Google reCAPTCHA v3, gstatic, MyAnimeList giriş sayfası, Client ID ve yerel port kontrol ediliyor...</span>`;
+  }
+  try {
+    const res = await api("/api/sync/mal/oauth/diagnose", {
+      method: "POST",
+      body: JSON.stringify({ client_id: cidTyped, redirect_uri: ruriTyped }),
+    });
+    if (panel) {
+      const iconFor = (st) => (st === "ok" ? "✅" : st === "warn" ? "⚠️" : "❌");
+      const colorFor = (st) => (st === "ok" ? "#4ade80" : st === "warn" ? "#fbbf24" : "#f87171");
+      const rowsHtml = (res.checks || [])
+        .map(
+          (c) => `
+          <div style="padding:6px 8px;border-radius:7px;background:rgba(30,41,59,0.55);border-left:3px solid ${colorFor(c.status)}">
+            <div style="font-weight:600;color:#f1f5f9">${iconFor(c.status)} ${escOpt(c.title)}</div>
+            <div style="color:#cbd5e1;font-size:12px;margin-top:2px">${escOpt(c.detail)}</div>
+          </div>`
+        )
+        .join("");
+      const attemptHtml = res.latest_attempt
+        ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.18)">${renderOauthAttemptBoxHtml(res.latest_attempt)}</div>`
+        : "";
+      panel.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <strong style="color:${res.has_blocker ? "#fca5a5" : "#86efac"}">${escOpt(res.summary_tr)}</strong>
+            <button type="button" class="btn-ghost btn-xs" id="btnCloseMalDiag">✕</button>
+          </div>
+          <div style="display:grid;gap:6px">${rowsHtml}</div>
+          ${attemptHtml}
+        </div>`;
+      panel.style.display = "block";
+      $("#btnCloseMalDiag")?.addEventListener("click", () => {
+        panel.style.display = "none";
+      });
+    }
+    toast(res.has_blocker ? "Teşhis tamamlandı: Engel tespit edildi ⚠️" : "Teşhis tamamlandı: Ağ & reCAPTCHA erişimi temiz ✓", res.has_blocker ? "error" : "success");
+  } catch (err) {
+    if (panel) {
+      panel.innerHTML = `<span style="color:#fca5a5">⚠️ Teşhis çalıştırılamadı: ${escOpt(err.message)}</span>`;
+    }
+    toast(err.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🩺 Giriş & reCAPTCHA Teşhisi";
+    }
+  }
+}
+
 async function startMalOauthFlow(browserMode = "default") {
   // Always save typed Client ID / Secret / Redirect URI before starting OAuth2
   const cid = ($("#malApiClientId")?.value || "").trim();
@@ -308,27 +431,26 @@ async function startMalOauthFlow(browserMode = "default") {
       method: "POST",
       body: JSON.stringify({ open_browser: true, redirect_uri: ruri, browser_mode: browserMode }),
     });
-    const openedLabel = res.opened_with?.label || "Tarayıcı";
+    const openedLabel = res.opened_with?.label || "Sistem Varsayılan Tarayıcısı";
     const installed = browserInfoCache.installed_browsers || [];
     const pickerOpts = [
-      `<option value="chromium_clean">⚡ İzole Chromium (Temiz)</option>`,
-      `<option value="webview">🪟 Dahili WebView2</option>`,
-      ...installed.map((b) => `<option value="${escOpt(b.id)}">${escOpt(b.name)}</option>`),
-      `<option value="system">🌐 Sistem Varsayılanı</option>`,
+      `<option value="system">🌐 Sistem Varsayılanı (Mevcut Oturum)</option>`,
+      ...installed.map((b) => `<option value="${escOpt(b.id)}">${escOpt(b.name)} (Normal Profil)</option>`),
+      `<option value="chromium_clean">⚡ İzole Chromium (İsteğe Bağlı — Çerezsiz)</option>`,
+      `<option value="webview">🪟 Dahili WebView2 (İsteğe Bağlı — Çerezsiz)</option>`,
     ].join("");
     const el = $("#malResultBanner");
     if (el) {
       el.className = "mal-result-banner";
       el.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:8px">
-          <span>🔐 MyAnimeList izin sayfası <strong>${escOpt(openedLabel)}</strong> ile açıldı. Zen / Firefox'ta çerez veya giriş döngüsü yaşarsan <strong>Dahili WebView2</strong> / <strong>Temiz Pencere</strong> seçeneklerini kullanabilir veya yönlendirme URL'sini aşağıya yapıştırabilirsin:</span>
+          <span>🔐 İzin sayfası <strong>${escOpt(openedLabel)}</strong> ile açıldı. <strong>Şifre ekranı döngüye girerse:</strong> önce <strong>① MAL'da Oturum Aç</strong> ile tarayıcıda giriş yap, sonra aşağıdaki linki aynı tarayıcıya yapıştır:</span>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <input type="text" id="malAuthUrlCopyInput" class="text-input text-sm" readonly style="flex:1;min-width:210px;font-family:monospace;font-size:11px" value="${escOpt(res.auth_url)}" />
-            <button type="button" class="btn-secondary btn-xs" id="btnCopyMalAuthUrl">📋 Linki Kopyala</button>
-            <button type="button" class="btn-primary btn-xs" id="btnMalOauthWebview">🪟 Dahili WebView2</button>
-            <button type="button" class="btn-secondary btn-xs" id="btnMalOauthClean">⚡ Temiz Pencere</button>
-            <select id="malOauthBrowserPick" class="select-input text-sm" style="max-width:190px;padding:3px 6px;font-size:11.5px">${pickerOpts}</select>
-            <button type="button" class="btn-ghost btn-xs" id="btnMalOauthPickGo">Aç ↗</button>
+            <button type="button" class="btn-primary btn-xs" id="btnCopyMalAuthUrl">📋 Linki Kopyala</button>
+            <button type="button" class="btn-secondary btn-xs" id="btnMalBannerLogin">① MAL'da Oturum Aç</button>
+            <select id="malOauthBrowserPick" class="select-input text-sm" style="max-width:210px;padding:3px 6px;font-size:11.5px">${pickerOpts}</select>
+            <button type="button" class="btn-ghost btn-xs" id="btnMalOauthPickGo">Farklı Aç ↗</button>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:4px;border-top:1px solid rgba(255,255,255,0.08)">
             <input type="text" id="malManualCallbackInput" class="text-input text-sm" style="flex:1;min-width:240px;font-family:monospace;font-size:11px" placeholder="Otomatik yönlendirme olmazsa adres çubuğundaki callback URL'sini veya code değerini yapıştır..." />
@@ -339,15 +461,14 @@ async function startMalOauthFlow(browserMode = "default") {
       $("#btnCopyMalAuthUrl")?.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(res.auth_url);
-          toast("OAuth2 linki kopyalandı 📋", "success");
+          toast("OAuth2 izin linki kopyalandı — giriş yaptığın tarayıcıya yapıştır 📋", "success");
         } catch {
           $("#malAuthUrlCopyInput")?.select();
         }
       });
-      $("#btnMalOauthWebview")?.addEventListener("click", () => startMalOauthFlow("webview"));
-      $("#btnMalOauthClean")?.addEventListener("click", () => startMalOauthFlow("chromium_clean"));
+      $("#btnMalBannerLogin")?.addEventListener("click", openMalLoginStep1);
       $("#btnMalOauthPickGo")?.addEventListener("click", () => {
-        const picked = $("#malOauthBrowserPick")?.value || "auto";
+        const picked = $("#malOauthBrowserPick")?.value || "system";
         startMalOauthFlow(picked);
       });
       $("#btnMalManualComplete")?.addEventListener("click", async () => {
@@ -361,7 +482,12 @@ async function startMalOauthFlow(browserMode = "default") {
             method: "POST",
             body: JSON.stringify({ callback_url: val }),
           });
+          if (malOauthPollTimer) {
+            clearInterval(malOauthPollTimer);
+            malOauthPollTimer = null;
+          }
           await loadMalSyncStatus();
+          if ($("#malDiagPanel")) $("#malDiagPanel").style.display = "none";
           showMalResult(`✅ MyAnimeList OAuth2 bağlantısı manuel olarak tamamlandı (@${done.username || "bağlı"})!`, false);
           toast("MAL hesabı bağlandı ✓", "success");
         } catch (mErr) {
@@ -369,18 +495,43 @@ async function startMalOauthFlow(browserMode = "default") {
         }
       });
     }
-    toast(`MAL OAuth2 açıldı: ${openedLabel} 🔐`, "info");
-    // Poll briefly for completion so UI updates automatically after browser approval
+
+    const diagPanel = $("#malDiagPanel");
+    if (diagPanel && res.diagnostics) {
+      diagPanel.innerHTML = renderOauthAttemptBoxHtml(res.diagnostics);
+      diagPanel.style.display = "block";
+    }
+
+    toast(`MAL OAuth2 izin sayfası açıldı: ${openedLabel} 🔐`, "info");
+
+    if (malOauthPollTimer) {
+      clearInterval(malOauthPollTimer);
+      malOauthPollTimer = null;
+    }
     let tries = 0;
-    const poll = setInterval(async () => {
+    malOauthPollTimer = setInterval(async () => {
       tries += 1;
-      const st = await loadMalSyncStatus();
+      const [st, diagRes] = await Promise.all([
+        loadMalSyncStatus(),
+        api("/api/sync/mal/oauth/diagnostics").catch(() => null),
+      ]);
+      const latest = diagRes?.latest_attempt;
+      if (diagPanel && latest) {
+        diagPanel.innerHTML = renderOauthAttemptBoxHtml(latest);
+        diagPanel.style.display = "block";
+      }
       if (st?.api?.oauth_connected) {
-        clearInterval(poll);
+        clearInterval(malOauthPollTimer);
+        malOauthPollTimer = null;
         showMalResult(`✅ MyAnimeList OAuth2 bağlantısı tamamlandı (@${st.api.oauth_username || "bağlı"})! Artık gizli listeleri okuyabilir ve 2 yönlü senkronizasyon yapabilirsin.`, false);
         toast("MAL hesabı bağlandı ✓", "success");
-      } else if (tries >= 24) {
-        clearInterval(poll);
+      } else if (latest && ["mal_returned_error", "token_exchange_failed", "state_mismatch_or_expired"].includes(latest.stage)) {
+        clearInterval(malOauthPollTimer);
+        malOauthPollTimer = null;
+        showMalResult(`⚠️ ${latest.diagnosis_tr}`, true);
+      } else if (tries >= 36) {
+        clearInterval(malOauthPollTimer);
+        malOauthPollTimer = null;
       }
     }, 2500);
   } catch (err) {
@@ -776,7 +927,9 @@ export function bindSettingsEvents() {
       toast(uri, "info");
     }
   });
+  $("#btnMalOpenLogin")?.addEventListener("click", openMalLoginStep1);
   $("#btnMalOauthConnect")?.addEventListener("click", () => startMalOauthFlow("default"));
+  $("#btnMalDiagnose")?.addEventListener("click", runMalOauthDiagnostics);
   $("#btnMalOauthDisconnect")?.addEventListener("click", disconnectMalOauth);
   $("#btnMalPushAll")?.addEventListener("click", handleMalPushAll);
   $("#malUsernameForm").addEventListener("submit", handleMalUsernameSync);

@@ -77,6 +77,12 @@ class AppHandler(BaseHTTPRequestHandler):
             raise ValueError("Geçersiz kayıt kimliği.")
         return int(raw)
 
+    def _server_port(self) -> int:
+        srv = getattr(self, "server", None) or SERVER_REF.get("httpd")
+        if srv and getattr(srv, "server_address", None):
+            return int(srv.server_address[1])
+        return config.DEFAULT_PORT
+
     def _shutdown_server(self) -> None:
         time.sleep(0.25)
         httpd = SERVER_REF.get("httpd")
@@ -121,9 +127,9 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/covers/audit":
                 self.send_json({"ok": True, **search.audit_library_covers()})
             elif path == "/api/sync/mal/status":
-                httpd = SERVER_REF.get("httpd")
-                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
-                self.send_json(mal_sync.get_mal_status(server_port=cur_port))
+                self.send_json(mal_sync.get_mal_status(server_port=self._server_port()))
+            elif path == "/api/sync/mal/oauth/diagnostics":
+                self.send_json(mal_sync.get_mal_oauth_diagnostics(server_port=self._server_port()))
             elif path == "/api/sync/mal/oauth/callback":
                 self.handle_mal_oauth_callback(qs)
             elif path == "/api/gifs":
@@ -231,33 +237,66 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/sync/mal/test":
                 body = self.read_json_body()
                 self.send_json(mal_sync.test_mal_api_connection(client_id_override=str(body.get("client_id") or "")))
+            elif path == "/api/sync/mal/oauth/open-login":
+                body = self.read_json_body()
+                bcfg = db.load_browser_settings()
+                req_mode = str(body.get("browser_mode") or "").strip().lower()
+                if not req_mode or req_mode in ("default", "auto"):
+                    req_mode = str(bcfg.get("oauth_browser") or "system").strip().lower()
+                # Step 1 (oturum açma) her zaman kalıcı çerezli normal tarayıcı profilinde açılmalı
+                if req_mode in ("chromium_clean", "webview", "auto"):
+                    req_mode = "system"
+                elif req_mode.endswith("_private"):
+                    req_mode = req_mode.removesuffix("_private") or "system"
+                opened_info = browsers.open_url_in_browser(
+                    mal_sync.MAL_LOGIN_URL,
+                    browser_id=req_mode,
+                    oauth_clean=False,
+                )
+                self.send_json({"ok": True, "url": mal_sync.MAL_LOGIN_URL, "opened_with": opened_info})
+            elif path == "/api/sync/mal/oauth/diagnose":
+                body = self.read_json_body()
+                cur_port = self._server_port()
+                self.send_json(
+                    mal_sync.run_mal_oauth_preflight_diagnostics(
+                        client_id_override=str(body.get("client_id") or ""),
+                        redirect_uri_override=str(body.get("redirect_uri") or ""),
+                        server_port=cur_port,
+                    )
+                )
             elif path == "/api/sync/mal/oauth/start":
                 body = self.read_json_body()
-                httpd = SERVER_REF.get("httpd")
-                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
+                cur_port = self._server_port()
                 res = mal_sync.start_mal_oauth(redirect_uri=str(body.get("redirect_uri") or ""), server_port=cur_port)
                 bcfg = db.load_browser_settings()
                 req_mode = str(body.get("browser_mode") or "").strip().lower()
                 if not req_mode or req_mode == "default":
-                    req_mode = str(bcfg.get("oauth_browser") or "auto").strip().lower()
+                    req_mode = str(bcfg.get("oauth_browser") or "system").strip().lower()
+                if req_mode == "auto":
+                    req_mode = "system"
+                use_clean = (
+                    req_mode in ("chromium_clean", "webview")
+                    or req_mode.endswith("_private")
+                    or bool(body.get("clean_profile", False))
+                )
                 opened_info: dict[str, Any] = {"opened": False, "used": "none", "label": ""}
                 if body.get("open_browser", True):
                     opened_info = browsers.open_url_in_browser(
                         res["auth_url"],
                         browser_id=req_mode,
-                        oauth_clean=True,
+                        oauth_clean=use_clean,
                         redirect_uri=res.get("redirect_uri", ""),
                     )
-                self.send_json({"ok": True, **res, "opened_with": opened_info})
+                mal_sync.record_mal_oauth_browser_launch(res["state"], opened_info, clean_mode=use_clean)
+                diag = mal_sync.get_mal_oauth_diagnostics(server_port=cur_port).get("latest_attempt")
+                self.send_json({"ok": True, **res, "opened_with": opened_info, "diagnostics": diag})
             elif path == "/api/sync/mal/oauth/complete-manual":
                 body = self.read_json_body()
                 res = mal_sync.complete_mal_oauth_from_url(str(body.get("callback_url") or ""))
                 self.send_json(res)
             elif path == "/api/sync/mal/oauth/disconnect":
                 mal_sync.disconnect_mal_oauth()
-                httpd = SERVER_REF.get("httpd")
-                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
-                self.send_json({"ok": True, "status": mal_sync.get_mal_status(server_port=cur_port)})
+                self.send_json({"ok": True, "status": mal_sync.get_mal_status(server_port=self._server_port())})
             elif path == "/api/sync/mal/push":
                 body = self.read_json_body()
                 raw_eid = body.get("entry_id")
@@ -322,9 +361,7 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/settings/mal-api":
                 body = self.read_json_body()
                 saved = mal_sync.save_mal_api_settings(body.get("settings", body))
-                httpd = SERVER_REF.get("httpd")
-                cur_port = httpd.server_address[1] if httpd else config.DEFAULT_PORT
-                self.send_json({"ok": True, "api": mal_sync.mask_mal_api_settings_for_ui(saved, server_port=cur_port)})
+                self.send_json({"ok": True, "api": mal_sync.mask_mal_api_settings_for_ui(saved, server_port=self._server_port())})
             elif path.startswith("/api/gifs/"):
                 self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=False)
             elif path.startswith("/api/calendar/events/"):
@@ -1082,11 +1119,14 @@ class AppHandler(BaseHTTPRequestHandler):
         code = (qs.get("code", [""])[0] or "").strip()
         state = (qs.get("state", [""])[0] or "").strip()
         err = (qs.get("error", [""])[0] or "").strip()
+        err_desc = (qs.get("error_description", [""])[0] or qs.get("message", [""])[0] or qs.get("hint", [""])[0] or "").strip()
         if err:
+            diag_entry = mal_sync.record_mal_oauth_callback_error(state, err, err_desc)
+            diag_msg = diag_entry.get("diagnosis_tr") or err
             html_page = (
                 "<!doctype html><html lang='tr'><meta charset='utf-8'>"
-                "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px'>"
-                f"<h2>⚠️ MyAnimeList bağlantısı iptal edildi</h2><p>{err}</p>"
+                "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:20px;text-align:center'>"
+                f"<h2>⚠️ MyAnimeList bağlantısı tamamlanamadı ({err})</h2><p style='max-width:560px'>{diag_msg}</p>"
                 "<p style='color:#94a3b8'>Bu sekmeyi kapatıp Medya Günlüğü uygulamasına dönebilirsin.</p></body></html>"
             )
             self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=400)

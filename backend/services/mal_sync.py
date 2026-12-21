@@ -21,6 +21,9 @@ from .. import config, db, media_utils
 MAL_API_BASE = "https://api.myanimelist.net/v2"
 MAL_AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
 MAL_TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
+MAL_LOGIN_URL = "https://myanimelist.net/login.php"
+RECAPTCHA_API_JS_URL = "https://www.google.com/recaptcha/api.js"
+GSTATIC_PROBE_URL = "https://www.gstatic.com/generate_204"
 
 DEFAULT_MAL_API_SETTINGS: dict[str, Any] = {
     "client_id": "",
@@ -35,9 +38,10 @@ DEFAULT_MAL_API_SETTINGS: dict[str, Any] = {
     "two_way_push_on_edit": False,
 }
 
-# In-memory PKCE state store for active local OAuth2 sessions
+# In-memory PKCE state store & diagnostic attempt log for active local OAuth2 sessions
 _OAUTH_LOCK = threading.Lock()
 _OAUTH_PENDING: dict[str, dict[str, Any]] = {}
+_OAUTH_DIAG_HISTORY: list[dict[str, Any]] = []
 
 
 def map_mal_status(raw_status: Any) -> str:
@@ -295,6 +299,381 @@ def _mal_http_json(
         return json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace"))
 
 
+def analyze_redirect_uri(redirect_uri: str, server_port: int | None = None) -> dict[str, Any]:
+    """Redirect URI'yi aktif sunucu portu ve MAL kurallarına göre analiz eder."""
+    port = int(server_port or config.DEFAULT_PORT)
+    expected = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
+    uri = (redirect_uri or "").strip() or expected
+    parsed = urllib.parse.urlparse(uri)
+    host = (parsed.hostname or "").lower()
+    uri_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    is_loopback = host in ("127.0.0.1", "localhost")
+    port_mismatch = bool(is_loopback and uri_port != port)
+    has_trailing_slash = parsed.path.endswith("/") and parsed.path != "/"
+    wrong_path = parsed.path.rstrip("/") != "/api/sync/mal/oauth/callback"
+    uses_localhost = host == "localhost"
+
+    warnings: list[str] = []
+    if parsed.scheme not in ("http", "https") or not host:
+        warnings.append("Redirect URI geçerli bir http:// adresine sahip değil.")
+    if port_mismatch:
+        warnings.append(
+            f"Port uyuşmazlığı: Redirect URI '{uri_port}' portunu gösteriyor ama uygulama şu an '{port}' portunda çalışıyor! Callback uygulamaya ulaşamaz."
+        )
+    if wrong_path:
+        warnings.append("Redirect URI yolu '/api/sync/mal/oauth/callback' olmalı.")
+    if has_trailing_slash:
+        warnings.append("Redirect URI sonunda '/' var; MAL API Konsolundaki App Redirect URL ile tek karakter bile farklıysa reddedilir.")
+    if uses_localhost:
+        warnings.append("Adres 'localhost' kullanıyor — MAL API Konsolunda da '127.0.0.1' yerine birebir 'localhost' yazılı olduğundan emin ol.")
+
+    return {
+        "redirect_uri": uri,
+        "expected_redirect_uri": expected,
+        "server_port": port,
+        "uri_port": uri_port,
+        "port_mismatch": port_mismatch,
+        "has_trailing_slash": has_trailing_slash,
+        "wrong_path": wrong_path,
+        "uses_localhost": uses_localhost,
+        "warnings": warnings,
+    }
+
+
+def _build_oauth_diagnosis_tr(item: dict[str, Any], has_client_secret: bool = False) -> str:
+    stage = str(item.get("stage") or "waiting_for_callback")
+    err_code = str(item.get("error_code") or "")
+    err_detail = str(item.get("error_detail") or "")
+    r_uri = str(item.get("redirect_uri") or "")
+    srv_port = item.get("server_port") or config.DEFAULT_PORT
+
+    if stage == "connected":
+        uname = item.get("oauth_username") or "MyAnimeList"
+        return f"✅ Callback uygulamaya ulaştı ve token takası tamamlandı (@{uname})."
+
+    if stage == "waiting_for_callback":
+        if item.get("port_mismatch"):
+            return (
+                f"❌ Uygulamaya henüz callback gelmedi ve PORT UYUŞMAZLIĞI var: Redirect URI farklı bir portu gösteriyor "
+                f"(aktif port: {srv_port}). Redirect URI'yi 'http://127.0.0.1:{srv_port}/api/sync/mal/oauth/callback' yapıp MAL API Konsoluyla eşitle."
+            )
+        if item.get("isolated_mode"):
+            return (
+                "⏳ Henüz uygulamaya geri dönüş (callback) gelmedi. İzole/çerezsiz pencere seçildiği için MAL'ın görünmez "
+                "reCAPTCHA v3 koruması şifre ekranını yenileyip durabilir. Döngü yaşarsan önce '① MAL'da Oturum Aç' ile normal tarayıcında giriş yap."
+            )
+        return (
+            "⏳ Henüz uygulamaya hiçbir geri dönüş (callback) ulaşmadı. Tarayıcıda MAL şifre sayfası yenilenip tekrar şifre istiyorsa "
+            "sorun uygulamada değil, MAL giriş sayfasındaki görünmez Google reCAPTCHA v3 engelindedir: "
+            "önce '① MAL'da Oturum Aç' butonuyla normal tarayıcında giriş yapıp sonra '② İzin Sayfasını Aç'a tıkla veya '🩺 Giriş & reCAPTCHA Teşhisi'ni çalıştır."
+        )
+
+    if stage == "mal_returned_error":
+        if err_code == "access_denied":
+            return "⚠️ MyAnimeList izin ekranında 'Deny / İptal' tıklandı."
+        return (
+            f"❌ MAL izin sayfası hata ile geri döndü ({err_code or 'hata'}): {err_detail}. "
+            f"MAL API Konsolundaki 'App Redirect URL' alanının '{r_uri}' ile harfi harfine aynı olduğundan emin ol."
+        )
+
+    if stage == "state_mismatch_or_expired":
+        return (
+            "⚠️ Callback uygulamaya ulaştı ancak eski veya süresi dolmuş (15 dk+) bir izin sekmesinden geldi. "
+            "Açık kalan eski MAL sekmelerini kapatıp '② İzin Sayfasını Aç'a yeniden tıkla."
+        )
+
+    if stage == "token_exchange_failed":
+        low = f"{err_code} {err_detail}".lower()
+        if "invalid_client" in low:
+            if not has_client_secret:
+                return (
+                    "❌ Callback geldi fakat MAL token takasını 'invalid_client' ile reddetti! "
+                    "MAL API Konsolunda App Type 'web' seçiliyse Client Secret girmek ZORUNLUDUR (veya App Type'ı 'other' yapıp Secret'ı boş bırakabilirsin)."
+                )
+            return (
+                "❌ Callback geldi fakat MAL token takasını 'invalid_client' ile reddetti! "
+                "Client Secret yanlış olabilir ya da MAL API Konsolunda App Type 'other' seçili olduğu halde Secret gönderiliyor olabilir."
+            )
+        if "invalid_grant" in low or "redirect" in low or "invalid_request" in low:
+            return (
+                f"❌ Callback geldi fakat token alınamadı ({err_code}): {err_detail}. "
+                f"MAL API Konsolundaki App Redirect URL ile '{r_uri}' birebir aynı olmalı ve aynı kod iki kez kullanılmamalı."
+            )
+        http_st = item.get("http_status") or "?"
+        return f"❌ Callback geldi ancak MAL token sunucusu hata döndürdü (HTTP {http_st}): {err_detail}"
+
+    return "ℹ️ OAuth durumu izleniyor."
+
+
+def _serialize_diag_entry(entry: dict[str, Any], has_client_secret: bool = False) -> dict[str, Any]:
+    out = {k: v for k, v in entry.items() if k != "state_key"}
+    now_t = time.time()
+    started_ep = float(entry.get("started_epoch") or now_t)
+    out["elapsed_sec"] = max(0, int(now_t - started_ep))
+    out["diagnosis_tr"] = _build_oauth_diagnosis_tr(entry, has_client_secret=has_client_secret)
+    return out
+
+
+def _find_diag_entry_locked(state: str = "") -> dict[str, Any] | None:
+    if state:
+        for item in reversed(_OAUTH_DIAG_HISTORY):
+            if item.get("state_key") == state:
+                return item
+    for item in reversed(_OAUTH_DIAG_HISTORY):
+        if item.get("stage") == "waiting_for_callback":
+            return item
+    return _OAUTH_DIAG_HISTORY[-1] if _OAUTH_DIAG_HISTORY else None
+
+
+def record_mal_oauth_browser_launch(state: str, opened_info: dict[str, Any], clean_mode: bool = False) -> None:
+    with _OAUTH_LOCK:
+        item = _find_diag_entry_locked(state)
+        if item is not None:
+            item["browser_used"] = str(opened_info.get("label") or "Tarayıcı")
+            item["browser_id"] = str(opened_info.get("used") or "system")
+            item["isolated_mode"] = bool(clean_mode)
+
+
+def record_mal_oauth_callback_error(state: str, error: str, error_description: str = "") -> dict[str, Any]:
+    cfg = load_mal_api_settings()
+    has_sec = bool(cfg.get("client_secret"))
+    detail = f"{error}: {error_description}".strip(": ") if error_description else error
+    with _OAUTH_LOCK:
+        item = _find_diag_entry_locked(state)
+        if item is None:
+            item = {
+                "state_key": state,
+                "state_preview": (state or "none")[:8],
+                "started_at": db.now_iso(),
+                "started_epoch": time.time(),
+                "redirect_uri": str(cfg.get("redirect_uri") or ""),
+                "server_port": config.DEFAULT_PORT,
+                "port_mismatch": False,
+                "redirect_warnings": [],
+                "browser_used": "Tarayıcı",
+                "browser_id": "system",
+                "isolated_mode": False,
+            }
+            _OAUTH_DIAG_HISTORY.append(item)
+        item["stage"] = "mal_returned_error"
+        item["callback_received"] = True
+        item["callback_at"] = db.now_iso()
+        item["http_status"] = 400
+        item["error_code"] = error
+        item["error_detail"] = detail
+        return _serialize_diag_entry(item, has_client_secret=has_sec)
+
+
+def get_mal_oauth_diagnostics(server_port: int | None = None) -> dict[str, Any]:
+    cfg = load_mal_api_settings()
+    has_sec = bool(cfg.get("client_secret"))
+    r_info = analyze_redirect_uri(str(cfg.get("redirect_uri") or ""), server_port=server_port)
+    with _OAUTH_LOCK:
+        serialized = [_serialize_diag_entry(x, has_client_secret=has_sec) for x in _OAUTH_DIAG_HISTORY[-5:]]
+    latest = serialized[-1] if serialized else None
+    return {
+        "ok": True,
+        "oauth_connected": bool(cfg.get("access_token")),
+        "oauth_username": str(cfg.get("oauth_username") or ""),
+        "has_client_id": bool(cfg.get("client_id")),
+        "has_client_secret": has_sec,
+        "redirect_check": r_info,
+        "latest_attempt": latest,
+        "recent_attempts": list(reversed(serialized)),
+    }
+
+
+def run_mal_oauth_preflight_diagnostics(
+    client_id_override: str = "",
+    redirect_uri_override: str = "",
+    server_port: int | None = None,
+) -> dict[str, Any]:
+    """
+    MAL OAuth2 giriş döngüsüne yol açabilen tüm katmanları (Google reCAPTCHA v3, gstatic CDN,
+    MAL login.php & Cloudflare, MAL Client ID ve yerel Redirect URI/port uyumu) canlı test eder.
+    """
+    cfg = load_mal_api_settings()
+    cid = (client_id_override or str(cfg.get("client_id") or "")).strip()
+    r_uri = (redirect_uri_override or str(cfg.get("redirect_uri") or "")).strip()
+    r_info = analyze_redirect_uri(r_uri, server_port=server_port)
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+    checks: list[dict[str, Any]] = []
+    blockers: list[str] = []
+
+    # 1. Google reCAPTCHA v3 script reachability (google.com/recaptcha/api.js)
+    try:
+        req = urllib.request.Request(RECAPTCHA_API_JS_URL, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            body = resp.read(32768).decode("utf-8", errors="replace")
+            if resp.status == 200 and ("recaptcha" in body.lower() or "gstatic" in body.lower()):
+                checks.append({
+                    "id": "recaptcha_js",
+                    "title": "Google reCAPTCHA v3 Scripti (google.com/recaptcha)",
+                    "status": "ok",
+                    "detail": "Erişilebilir ✓ (MAL giriş formu reCAPTCHA token üretebilir).",
+                })
+            else:
+                msg = f"Beklenmeyen yanıt (HTTP {resp.status}) — ağ filtresi scripti değiştiriyor olabilir."
+                checks.append({"id": "recaptcha_js", "title": "Google reCAPTCHA v3 Scripti", "status": "warn", "detail": msg})
+    except Exception as exc:
+        msg = (
+            f"ERİŞİLEMİYOR ({exc})! DNS reklam engelleyici (AdGuard/NextDNS/Pi-hole), antivirüs web kalkanı, "
+            "hosts dosyası veya VPN 'google.com/recaptcha' adresini engelliyor. MAL şifre sayfasının yenilenip durmasının ana sebebi budur!"
+        )
+        checks.append({"id": "recaptcha_js", "title": "Google reCAPTCHA v3 Scripti (google.com/recaptcha)", "status": "fail", "detail": msg})
+        blockers.append("Google reCAPTCHA scripti engelleniyor.")
+
+    # 2. Google Static CDN reachability (www.gstatic.com)
+    try:
+        req = urllib.request.Request(GSTATIC_PROBE_URL, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            if resp.status in (200, 204):
+                checks.append({
+                    "id": "gstatic_cdn",
+                    "title": "reCAPTCHA Alt Kaynağı (www.gstatic.com)",
+                    "status": "ok",
+                    "detail": "Erişilebilir ✓",
+                })
+            else:
+                checks.append({
+                    "id": "gstatic_cdn",
+                    "title": "reCAPTCHA Alt Kaynağı (www.gstatic.com)",
+                    "status": "warn",
+                    "detail": f"HTTP {resp.status} döndü.",
+                })
+    except Exception as exc:
+        msg = f"ERİŞİLEMİYOR ({exc})! 'www.gstatic.com' engellendiğinde MAL giriş sayfasındaki reCAPTCHA sessizce başarısız olur."
+        checks.append({"id": "gstatic_cdn", "title": "reCAPTCHA Alt Kaynağı (www.gstatic.com)", "status": "fail", "detail": msg})
+        blockers.append("www.gstatic.com engelleniyor.")
+
+    # 3. MyAnimeList login.php & Cloudflare check
+    try:
+        req = urllib.request.Request(MAL_LOGIN_URL, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            raw_html = resp.read(120000).decode("utf-8", errors="replace")
+            low_html = raw_html.lower()
+            set_cookies = " ".join(resp.headers.get_all("Set-Cookie") or [])
+            has_cf_challenge = "challenge-platform" in low_html or "just a moment..." in low_html
+            has_login_form = "loginform" in low_html or 'name="user_name"' in low_html
+            has_session = "malsessionid" in set_cookies.lower()
+            if has_cf_challenge and not has_login_form:
+                msg = "Cloudflare bot/IP koruması devrede! VPN/Proxy açıksa kapat veya mobil veri (hotspot) ile dene."
+                checks.append({"id": "mal_login", "title": "MyAnimeList Giriş Sayfası (myanimelist.net/login.php)", "status": "warn", "detail": msg})
+                blockers.append("IP adresin MAL Cloudflare engeline takılıyor.")
+            elif resp.status == 200 and has_login_form:
+                cookie_note = "MALSESSIONID çerezi aktif ✓" if has_session else "Sayfa açık"
+                checks.append({
+                    "id": "mal_login",
+                    "title": "MyAnimeList Giriş Sayfası (myanimelist.net/login.php)",
+                    "status": "ok",
+                    "detail": f"Giriş formu sorunsuz açılıyor ({cookie_note}). Tarayıcıda yine de döngü oluyorsa tarayıcı eklentisi (uBlock/Privacy) veya çerez koruması reCAPTCHA'yı engelliyordur.",
+                })
+            else:
+                checks.append({
+                    "id": "mal_login",
+                    "title": "MyAnimeList Giriş Sayfası",
+                    "status": "warn",
+                    "detail": f"HTTP {resp.status} döndü ama standart giriş formu algılanamadı.",
+                })
+    except urllib.error.HTTPError as exc:
+        status_kind = "warn" if exc.code in (403, 429, 503) else "fail"
+        msg = (
+            f"MAL giriş sayfası HTTP {exc.code} döndürdü (Cloudflare / hız sınırı engeli olabilir — VPN kapatıp birkaç dakika bekle)."
+            if exc.code in (403, 429, 503)
+            else f"MAL giriş sayfası hatası: HTTP {exc.code}"
+        )
+        checks.append({"id": "mal_login", "title": "MyAnimeList Giriş Sayfası", "status": status_kind, "detail": msg})
+        blockers.append(f"MAL giriş sayfası HTTP {exc.code} döndürdü.")
+    except Exception as exc:
+        checks.append({
+            "id": "mal_login",
+            "title": "MyAnimeList Giriş Sayfası",
+            "status": "fail",
+            "detail": f"myanimelist.net adresine ulaşılamadı: {exc}",
+        })
+        blockers.append("myanimelist.net adresine ulaşılamıyor.")
+
+    # 4. MAL API v2 Client ID check
+    if not cid:
+        checks.append({
+            "id": "mal_client_id",
+            "title": "MAL API v2 Client ID",
+            "status": "warn",
+            "detail": "Henüz Client ID girilmemiş. OAuth2 başlatmak için önce Client ID girip Kaydet'e bas.",
+        })
+    else:
+        try:
+            probe = _mal_http_json(
+                f"{MAL_API_BASE}/anime/1?fields=id,title",
+                headers={"X-MAL-CLIENT-ID": cid},
+                timeout=7.0,
+            )
+            if probe.get("id"):
+                checks.append({
+                    "id": "mal_client_id",
+                    "title": "MAL API v2 Client ID",
+                    "status": "ok",
+                    "detail": "Client ID geçerli ve MAL API v2 sunucusu doğruladı ✓",
+                })
+            else:
+                checks.append({"id": "mal_client_id", "title": "MAL API v2 Client ID", "status": "warn", "detail": "Beklenmeyen API yanıtı."})
+        except urllib.error.HTTPError as exc:
+            detail = _extract_mal_http_error(exc)
+            checks.append({
+                "id": "mal_client_id",
+                "title": "MAL API v2 Client ID",
+                "status": "fail",
+                "detail": f"Client ID reddedildi ({detail}). MAL API Konsolundaki Client ID'yi kontrol et.",
+            })
+            blockers.append("MAL Client ID geçersiz.")
+        except Exception as exc:
+            checks.append({"id": "mal_client_id", "title": "MAL API v2 Client ID", "status": "fail", "detail": f"API sunucusuna ulaşılamadı: {exc}"})
+
+    # 5. Local Redirect URI & active server port check
+    if r_info["port_mismatch"] or r_info["wrong_path"]:
+        checks.append({
+            "id": "redirect_uri",
+            "title": "Yerel Sunucu Portu & Redirect URI Uyumu",
+            "status": "fail",
+            "detail": " ".join(r_info["warnings"]) + f" Önerilen: {r_info['expected_redirect_uri']}",
+        })
+        blockers.append("Redirect URI portu/yolu aktif sunucuyla uyuşmuyor.")
+    elif r_info["warnings"]:
+        checks.append({
+            "id": "redirect_uri",
+            "title": "Yerel Sunucu Portu & Redirect URI Uyumu",
+            "status": "warn",
+            "detail": " ".join(r_info["warnings"]),
+        })
+    else:
+        checks.append({
+            "id": "redirect_uri",
+            "title": "Yerel Sunucu Portu & Redirect URI Uyumu",
+            "status": "ok",
+            "detail": f"Aktif port ({r_info['server_port']}) ve Redirect URI uyumlu ✓ MAL API Konsolundaki 'App Redirect URL' kutusunda da birebir '{r_info['redirect_uri']}' yazmalı (App Type: 'other' önerilir).",
+        })
+
+    diag_state = get_mal_oauth_diagnostics(server_port=server_port)
+    if blockers:
+        summary = "🚨 Teşhis tamamlandı — düzeltilmesi gereken engel bulundu: " + " ".join(blockers)
+    else:
+        summary = (
+            "✅ Ağ, Google reCAPTCHA v3, Client ID ve yerel port testlerinin tamamı başarılı! "
+            "Tarayıcıda hâlâ şifre döngüsü yaşıyorsan sorun sadece o tarayıcıdaki bir eklenti/çerez ayarındadır: "
+            "önce '① MAL'da Oturum Aç' ile normal tarayıcında giriş yap, ardından '② İzin Sayfasını Aç'a tıkla."
+        )
+
+    return {
+        "ok": True,
+        "has_blocker": bool(blockers),
+        "summary_tr": summary,
+        "checks": checks,
+        "redirect_check": r_info,
+        "latest_attempt": diag_state.get("latest_attempt"),
+    }
+
+
 def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> dict[str, Any]:
     cfg = load_mal_api_settings()
     client_id = str(cfg.get("client_id") or "").strip()
@@ -304,6 +683,7 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
     port = int(server_port or config.DEFAULT_PORT)
     default_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
     cb_uri = redirect_uri.strip() or str(cfg.get("redirect_uri") or "").strip() or default_cb
+    r_info = analyze_redirect_uri(cb_uri, server_port=port)
     state = secrets.token_hex(16)
     # MAL OAuth2 PKCE uses code_challenge_method=plain (43..128 unreserved chars; pure hex avoids any parser quirks)
     verifier = secrets.token_hex(32)
@@ -319,6 +699,30 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
             "redirect_uri": cb_uri,
             "created": now_t,
         }
+        _OAUTH_DIAG_HISTORY.append(
+            {
+                "state_key": state,
+                "state_preview": state[:8],
+                "started_at": db.now_iso(),
+                "started_epoch": now_t,
+                "redirect_uri": cb_uri,
+                "server_port": port,
+                "port_mismatch": r_info["port_mismatch"],
+                "redirect_warnings": r_info["warnings"],
+                "browser_used": "Tarayıcı",
+                "browser_id": "system",
+                "isolated_mode": False,
+                "stage": "waiting_for_callback",
+                "callback_received": False,
+                "callback_at": "",
+                "http_status": 0,
+                "error_code": "",
+                "error_detail": "",
+                "oauth_username": "",
+            }
+        )
+        if len(_OAUTH_DIAG_HISTORY) > 10:
+            del _OAUTH_DIAG_HISTORY[:-10]
 
     qs = urllib.parse.urlencode(
         {
@@ -332,18 +736,39 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
     )
     return {
         "auth_url": f"{MAL_AUTH_URL}?{qs}",
+        "login_url": MAL_LOGIN_URL,
         "state": state,
         "redirect_uri": cb_uri,
+        "redirect_check": r_info,
     }
 
 
 def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
     if not code or not state:
+        with _OAUTH_LOCK:
+            item = _find_diag_entry_locked(state)
+            if item is not None:
+                item["stage"] = "mal_returned_error"
+                item["callback_received"] = True
+                item["callback_at"] = db.now_iso()
+                item["error_code"] = "missing_code_or_state"
+                item["error_detail"] = "Callback isteğinde code veya state parametresi eksik."
         raise ValueError("MAL yetkilendirme kodu veya state parametresi eksik.")
     with _OAUTH_LOCK:
         pending = _OAUTH_PENDING.pop(state, None)
+        diag_item = _find_diag_entry_locked(state)
+        if not pending:
+            if diag_item is not None:
+                diag_item["stage"] = "state_mismatch_or_expired"
+                diag_item["callback_received"] = True
+                diag_item["callback_at"] = db.now_iso()
+                diag_item["error_code"] = "invalid_or_expired_state"
+                diag_item["error_detail"] = "OAuth state eşleşmedi veya 15 dakikalık süre doldu."
+        elif diag_item is not None:
+            diag_item["callback_received"] = True
+            diag_item["callback_at"] = db.now_iso()
     if not pending:
-        raise ValueError("OAuth oturumu zaman aşımına uğradı veya geçersiz. Lütfen tekrar 'MAL Hesabını Bağla'ya tıkla.")
+        raise ValueError("OAuth oturumu zaman aşımına uğradı veya geçersiz. Lütfen eski sekmeleri kapatıp tekrar '② İzin Sayfasını Aç'a tıkla.")
 
     cfg = load_mal_api_settings()
     client_id = str(cfg.get("client_id") or "").strip()
@@ -365,12 +790,44 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
         tok = _mal_http_json(MAL_TOKEN_URL, method="POST", form_data=form, timeout=12.0)
     except urllib.error.HTTPError as exc:
         body_err = exc.read(4096).decode("utf-8", errors="replace")
-        raise ValueError(f"MAL token alınamadı (HTTP {exc.code}): {body_err[:240]}") from exc
+        err_code = f"http_{exc.code}"
+        err_msg = body_err[:240]
+        try:
+            parsed_err = json.loads(body_err)
+            err_code = str(parsed_err.get("error") or err_code)
+            parts = [str(parsed_err.get(k) or "").strip() for k in ("error", "message", "hint")]
+            err_msg = " — ".join(p for p in parts if p) or err_msg
+        except Exception:
+            pass
+        with _OAUTH_LOCK:
+            if diag_item is not None:
+                diag_item["stage"] = "token_exchange_failed"
+                diag_item["http_status"] = exc.code
+                diag_item["error_code"] = err_code
+                diag_item["error_detail"] = err_msg
+        hint_extra = ""
+        if "invalid_client" in err_code.lower():
+            hint_extra = (
+                " (İpucu: MAL API Konsolunda App Type 'web' ise Client Secret zorunludur; 'other' ise Client Secret boş olmalıdır.)"
+            )
+        raise ValueError(f"MAL token alınamadı (HTTP {exc.code}): {err_msg}{hint_extra}") from exc
+    except Exception as exc:
+        with _OAUTH_LOCK:
+            if diag_item is not None:
+                diag_item["stage"] = "token_exchange_failed"
+                diag_item["error_code"] = "network_error"
+                diag_item["error_detail"] = str(exc)
+        raise ValueError(f"MAL token sunucusuna bağlanılamadı: {exc}") from exc
 
     access_token = str(tok.get("access_token") or "").strip()
     refresh_token = str(tok.get("refresh_token") or "").strip()
     expires_in = int(tok.get("expires_in") or 3600)
     if not access_token:
+        with _OAUTH_LOCK:
+            if diag_item is not None:
+                diag_item["stage"] = "token_exchange_failed"
+                diag_item["error_code"] = "empty_access_token"
+                diag_item["error_detail"] = "MAL yanıtında access_token yok."
         raise ValueError("MAL geçerli bir access_token döndürmedi.")
 
     # Fetch @me username
@@ -391,6 +848,14 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
     )
     if oauth_user:
         save_mal_sync_meta(username=oauth_user, source="api_v2_oauth")
+
+    with _OAUTH_LOCK:
+        if diag_item is not None:
+            diag_item["stage"] = "connected"
+            diag_item["http_status"] = 200
+            diag_item["oauth_username"] = oauth_user
+            diag_item["error_code"] = ""
+            diag_item["error_detail"] = ""
 
     return {"ok": True, "username": oauth_user}
 

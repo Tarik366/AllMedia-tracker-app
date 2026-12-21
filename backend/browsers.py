@@ -577,6 +577,9 @@ def open_url_in_browser(
     Tüm tarayıcıları (Zen, Firefox, Chrome, Edge, Brave, Opera, Vivaldi, Arc, WebView2) destekler.
     """
     req = str(browser_id or "system").strip().lower()
+    if req.endswith("_private"):
+        req = req.removesuffix("_private")
+        oauth_clean = True
     if req in ("", "default"):
         req = "auto" if oauth_clean else "system"
 

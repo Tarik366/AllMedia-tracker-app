@@ -1164,6 +1164,189 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             msrv.shutdown()
             msrv.server_close()
 
+    def test_19_mal_oauth_phase1_phase2_normal_browser_and_diagnostics(self) -> None:
+        from unittest.mock import patch
+        from backend import browsers
+        from backend.services import mal_sync
+
+        # 1. Default OAuth browser is "system" (normal persistent profile), and legacy "auto" migrates to "system"
+        self.assertEqual(config.DEFAULT_BROWSER_SETTINGS["oauth_browser"], "system")
+        st, _, raw = self.req("PUT", "/api/settings/browsers", {"settings": {"oauth_browser": "auto"}})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw)["settings"]["oauth_browser"], "system")
+
+        # 2. Step 1 (open-login) ALWAYS opens normal persistent profile (oauth_clean=False) even if isolated mode was picked
+        self.req("PUT", "/api/settings/browsers", {"settings": {"oauth_browser": "chromium_clean"}})
+        with patch.object(browsers, "open_url_in_browser", return_value={"opened": True, "used": "system", "label": "Sistem Varsayılan Tarayıcısı"}) as m_open:
+            st, _, raw = self.req("POST", "/api/sync/mal/oauth/open-login", {})
+            self.assertEqual(st, 200)
+            m_open.assert_called_once_with(mal_sync.MAL_LOGIN_URL, browser_id="system", oauth_clean=False)
+
+        # Reset oauth_browser to normal "zen" and verify Step 2 (oauth/start) uses oauth_clean=False by default!
+        self.req("PUT", "/api/settings/browsers", {"settings": {"oauth_browser": "zen"}})
+        self.req("PUT", "/api/settings/mal-api", {"settings": {"client_id": "diag_cid_777"}})
+        with patch.object(browsers, "open_url_in_browser", return_value={"opened": True, "used": "zen", "label": "Zen Browser"}) as m_open2:
+            st, _, raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": True})
+            self.assertEqual(st, 200)
+            res_start = json.loads(raw)
+            self.assertEqual(m_open2.call_args[1]["browser_id"], "zen")
+            self.assertFalse(m_open2.call_args[1]["oauth_clean"])
+            self.assertEqual(res_start["diagnostics"]["stage"], "waiting_for_callback")
+            self.assertFalse(res_start["diagnostics"]["callback_received"])
+            self.assertFalse(res_start["diagnostics"]["isolated_mode"])
+            self.assertIn("reCAPTCHA", res_start["diagnostics"]["diagnosis_tr"])
+
+        # 3. Port mismatch detection + MAL callback error + token exchange failure + success diagnostics
+        st, _, raw = self.req("POST", "/api/sync/mal/oauth/start", {
+            "open_browser": False,
+            "redirect_uri": "http://127.0.0.1:59999/api/sync/mal/oauth/callback",
+        })
+        self.assertEqual(st, 200)
+        bad_port_res = json.loads(raw)
+        self.assertTrue(bad_port_res["diagnostics"]["port_mismatch"])
+        self.assertIn("PORT UYUŞMAZLIĞI", bad_port_res["diagnostics"]["diagnosis_tr"])
+
+        # 3a. MAL returns ?error=invalid_request on callback
+        def req_allow_err(method: str, path: str, body=None):
+            try:
+                return self.req(method, path, body)
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.headers.get("Content-Type", ""), exc.read()
+
+        st_err = bad_port_res["state"]
+        st, _, err_html = req_allow_err("GET", f"/api/sync/mal/oauth/callback?error=invalid_request&error_description=redirect_uri+mismatch&state={st_err}")
+        self.assertEqual(st, 400)
+        self.assertIn("App Redirect URL", err_html.decode("utf-8"))
+        _, _, d_raw = self.req("GET", "/api/sync/mal/oauth/diagnostics")
+        latest = json.loads(d_raw)["latest_attempt"]
+        self.assertEqual(latest["stage"], "mal_returned_error")
+        self.assertTrue(latest["callback_received"])
+        self.assertIn("App Redirect URL", latest["diagnosis_tr"])
+
+        # 3b. Mock server for token exchange failure (401 invalid_client) + preflight probes
+        sim_state = {"token_fail": True, "cf_block": False}
+
+        class DiagMockHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/recaptcha/api.js"):
+                    body = b"/* google recaptcha v3 */ window.__recaptcha_api = 'https://www.gstatic.com/recaptcha/';"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/javascript")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/generate_204":
+                    self.send_response(204)
+                    self.end_headers()
+                elif self.path == "/login.php":
+                    if sim_state["cf_block"]:
+                        body = b"<html><title>Just a moment...</title><div id='challenge-platform'></div></html>"
+                    else:
+                        body = b"<html><form name='loginForm'><input name='user_name'><input type='password' name='password'></form></html>"
+                    self.send_response(200)
+                    self.send_header("Set-Cookie", "MALSESSIONID=abc123; Path=/; Secure")
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path.startswith("/v2/anime/1"):
+                    body = json.dumps({"id": 1, "title": "Cowboy Bebop"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/v2/users/@me":
+                    body = json.dumps({"id": 42, "name": "DiagMaster"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                if sim_state["token_fail"]:
+                    body = json.dumps({"error": "invalid_client", "message": "Client authentication failed"}).encode("utf-8")
+                    self.send_response(401)
+                else:
+                    body = json.dumps({"access_token": "DIAG_TOK", "refresh_token": "DIAG_REF", "expires_in": 3600}).encode("utf-8")
+                    self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        msrv = ThreadingHTTPServer(("127.0.0.1", 0), DiagMockHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(mal_sync, "MAL_API_BASE", f"http://127.0.0.1:{mp}/v2"), \
+                 patch.object(mal_sync, "MAL_TOKEN_URL", f"http://127.0.0.1:{mp}/v1/oauth2/token"), \
+                 patch.object(mal_sync, "MAL_LOGIN_URL", f"http://127.0.0.1:{mp}/login.php"), \
+                 patch.object(mal_sync, "RECAPTCHA_API_JS_URL", f"http://127.0.0.1:{mp}/recaptcha/api.js"), \
+                 patch.object(mal_sync, "GSTATIC_PROBE_URL", f"http://127.0.0.1:{mp}/generate_204"):
+
+                # Token exchange 401 -> records token_exchange_failed & mentions Client Secret / App Type 'web'
+                _, _, s_raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                s_tok_fail = json.loads(s_raw)["state"]
+                st, _, _ = req_allow_err("GET", f"/api/sync/mal/oauth/callback?code=CODE_FAIL&state={s_tok_fail}")
+                self.assertEqual(st, 400)
+                _, _, d_raw = self.req("GET", "/api/sync/mal/oauth/diagnostics")
+                latest = json.loads(d_raw)["latest_attempt"]
+                self.assertEqual(latest["stage"], "token_exchange_failed")
+                self.assertEqual(latest["http_status"], 401)
+                self.assertIn("Client Secret", latest["diagnosis_tr"])
+
+                # Preflight diagnostics — all green when endpoints are healthy
+                correct_cb = f"http://127.0.0.1:{self.port}/api/sync/mal/oauth/callback"
+                st, _, p_raw = self.req("POST", "/api/sync/mal/oauth/diagnose", {"redirect_uri": correct_cb})
+                self.assertEqual(st, 200)
+                p_res = json.loads(p_raw)
+                self.assertFalse(p_res["has_blocker"])
+                statuses = {c["id"]: c["status"] for c in p_res["checks"]}
+                self.assertEqual(statuses, {
+                    "recaptcha_js": "ok",
+                    "gstatic_cdn": "ok",
+                    "mal_login": "ok",
+                    "mal_client_id": "ok",
+                    "redirect_uri": "ok",
+                })
+
+                # Preflight diagnostics — detects blocked reCAPTCHA + Cloudflare challenge
+                sim_state["cf_block"] = True
+                with patch.object(mal_sync, "RECAPTCHA_API_JS_URL", "http://127.0.0.1:1/recaptcha/api.js"):
+                    st, _, p_blk_raw = self.req("POST", "/api/sync/mal/oauth/diagnose", {"redirect_uri": correct_cb})
+                    self.assertEqual(st, 200)
+                    p_blk = json.loads(p_blk_raw)
+                    self.assertTrue(p_blk["has_blocker"])
+                    blk_map = {c["id"]: c["status"] for c in p_blk["checks"]}
+                    self.assertEqual(blk_map["recaptcha_js"], "fail")
+                    self.assertEqual(blk_map["mal_login"], "warn")
+
+                # Successful token exchange transitions stage to "connected"
+                sim_state["token_fail"] = False
+                _, _, s_ok_raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                s_ok = json.loads(s_ok_raw)["state"]
+                st, _, _ = self.req("GET", f"/api/sync/mal/oauth/callback?code=CODE_OK&state={s_ok}")
+                self.assertEqual(st, 200)
+                _, _, d_ok_raw = self.req("GET", "/api/sync/mal/oauth/diagnostics")
+                self.assertEqual(json.loads(d_ok_raw)["latest_attempt"]["stage"], "connected")
+                self.assertEqual(json.loads(d_ok_raw)["latest_attempt"]["oauth_username"], "DiagMaster")
+
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+                self.req("PUT", "/api/settings/browsers", {"settings": {"oauth_browser": "system"}})
+        finally:
+            msrv.shutdown()
+            msrv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
