@@ -11,6 +11,17 @@ APP_NAME = "Medya Günlüğü"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47821
 
+# Mihon tarzı tek tık MyAnimeList API v2 bağlantısı (App Type: "other", Client Secret YOK!)
+# MAL API Konsolunda (https://myanimelist.net/apiconfig) şu 2 alanla tek bir uygulama açıp
+# herkese açık Client ID'sini aşağıdaki satıra yazman yeterlidir:
+#   - App Type: other
+#   - App Redirect URL: http://127.0.0.1:47829/callback
+MAL_DEFAULT_PUBLIC_CLIENT_ID = ""
+MAL_OAUTH_CALLBACK_HOST = "127.0.0.1"
+MAL_OAUTH_CALLBACK_PORT = 47829
+MAL_OAUTH_CALLBACK_PATH = "/callback"
+MAL_DEFAULT_REDIRECT_URI = f"http://{MAL_OAUTH_CALLBACK_HOST}:{MAL_OAUTH_CALLBACK_PORT}{MAL_OAUTH_CALLBACK_PATH}"
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = BASE_DIR / "data"

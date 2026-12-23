@@ -49,6 +49,8 @@ def export_full_backup() -> dict[str, Any]:
                     val["client_secret"] = ""
                     val["access_token"] = ""
                     val["refresh_token"] = ""
+                elif r["setting_key"] == "mal_oauth_pending":
+                    continue
                 settings_map[r["setting_key"]] = val
             episodes_out = [
                 db.episode_row_to_dict(r)

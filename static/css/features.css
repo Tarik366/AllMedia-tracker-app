@@ -1861,6 +1861,107 @@
   flex-wrap: wrap;
 }
 
+/* Mihon-style 1-Click MAL Connect Bar & Collapsible Advanced Settings */
+.mal-mihon-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  margin-bottom: 10px;
+}
+
+.mal-mihon-primary,
+.mal-mihon-secondary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mal-connected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #86efac;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.mal-setup-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #fde68a;
+}
+
+.mal-setup-hint-text code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.75);
+  color: #bae6fd;
+}
+
+.mal-setup-hint-text a {
+  color: #7dd3fc;
+  text-decoration: underline;
+}
+
+.mal-advanced-details {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+
+.mal-advanced-summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mal-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mal-advanced-summary::before {
+  content: "▸";
+  display: inline-block;
+  transition: transform 0.16s ease;
+  color: var(--text-dim);
+}
+
+.mal-advanced-details[open] .mal-advanced-summary::before {
+  transform: rotate(90deg);
+}
+
+.mal-advanced-body {
+  padding-top: 10px;
+}
+
 .cal-item-cover {
   width: 34px;
   height: 48px;

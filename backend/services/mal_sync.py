@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
+import html
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -14,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from .. import config, db, media_utils
@@ -42,6 +46,36 @@ DEFAULT_MAL_API_SETTINGS: dict[str, Any] = {
 _OAUTH_LOCK = threading.Lock()
 _OAUTH_PENDING: dict[str, dict[str, Any]] = {}
 _OAUTH_DIAG_HISTORY: list[dict[str, Any]] = []
+
+# Dedicated ephemeral local OAuth2 callback listener (Mihon-style fixed loopback port, e.g. 127.0.0.1:47829/callback)
+_CALLBACK_SRV_LOCK = threading.Lock()
+_CALLBACK_SRV: ThreadingHTTPServer | None = None
+_CALLBACK_SRV_BIND: tuple[str, int] | None = None
+_CALLBACK_IDLE_TIMER: threading.Timer | None = None
+
+
+def get_builtin_mal_client_id() -> str:
+    """Uygulamaya gömülü herkese açık MAL Client ID'sini döndürür (App Type: 'other', Client Secret'sız)."""
+    val = str(getattr(config, "MAL_DEFAULT_PUBLIC_CLIENT_ID", "") or "").strip()
+    if val:
+        return val
+    return str(os.environ.get("MEDYA_MAL_CLIENT_ID") or "").strip()
+
+
+def resolve_effective_mal_client(cfg: dict[str, Any] | None = None) -> tuple[str, str, str]:
+    """
+    Etkin (client_id, client_secret, source) üçlüsünü döndürür.
+    Öncelik: Kullanıcının Gelişmiş ayardan girdiği özel Client ID -> Uygulama ortak Public Client ID -> Yok.
+    Ortak Public Client ID ('App Type: other') ile asla client_secret gönderilmez.
+    """
+    c = cfg if isinstance(cfg, dict) else load_mal_api_settings()
+    custom_cid = str(c.get("client_id") or "").strip()
+    if custom_cid:
+        return custom_cid, str(c.get("client_secret") or "").strip(), "custom"
+    builtin_cid = get_builtin_mal_client_id()
+    if builtin_cid:
+        return builtin_cid, "", "builtin"
+    return "", "", "none"
 
 
 def map_mal_status(raw_status: Any) -> str:
@@ -178,14 +212,20 @@ def save_mal_api_settings(patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def mask_mal_api_settings_for_ui(cfg: dict[str, Any], server_port: int | None = None) -> dict[str, Any]:
-    cid = str(cfg.get("client_id") or "")
-    has_secret = bool(cfg.get("client_secret"))
+    custom_cid = str(cfg.get("client_id") or "").strip()
+    builtin_cid = get_builtin_mal_client_id()
+    eff_cid, eff_sec, client_source = resolve_effective_mal_client(cfg)
+    has_secret = bool(eff_sec)
     port = int(server_port or config.DEFAULT_PORT)
-    default_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
+    default_cb = str(getattr(config, "MAL_DEFAULT_REDIRECT_URI", "") or f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback")
+    legacy_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
     saved_cb = str(cfg.get("redirect_uri") or "").strip()
     return {
-        "has_client_id": bool(cid),
-        "client_id_preview": (f"••••{cid[-4:]}" if len(cid) > 6 else ("••••" if cid else "")),
+        "has_client_id": bool(eff_cid),
+        "has_custom_client_id": bool(custom_cid),
+        "has_builtin_client_id": bool(builtin_cid),
+        "client_source": client_source,
+        "client_id_preview": (f"••••{eff_cid[-4:]}" if len(eff_cid) > 6 else ("••••" if eff_cid else "")),
         "has_client_secret": has_secret,
         "oauth_connected": bool(cfg.get("access_token")),
         "oauth_username": str(cfg.get("oauth_username") or ""),
@@ -194,6 +234,7 @@ def mask_mal_api_settings_for_ui(cfg: dict[str, Any], server_port: int | None = 
         "two_way_push_on_edit": bool(cfg.get("two_way_push_on_edit")),
         "redirect_uri": saved_cb or default_cb,
         "default_redirect_uri": default_cb,
+        "legacy_redirect_uri": legacy_cb,
     }
 
 
@@ -218,12 +259,13 @@ def _extract_mal_http_error(exc: urllib.error.HTTPError) -> str:
 
 
 def test_mal_api_connection(client_id_override: str = "") -> dict[str, Any]:
-    """Client ID ve varsa OAuth2 token'ının gerçek MAL API v2 ile çalıştığını doğrular."""
+    """Client ID (özel veya gömülü ortak) ve varsa OAuth2 token'ının gerçek MAL API v2 ile çalıştığını doğrular."""
     cfg = load_mal_api_settings()
-    cid = (client_id_override or str(cfg.get("client_id") or "")).strip()
+    eff_cid, _, _ = resolve_effective_mal_client(cfg)
+    cid = (client_id_override or eff_cid).strip()
     token = _get_valid_oauth_access_token(cfg)
     if not cid and not token:
-        raise ValueError("Test etmek için önce bir MAL Client ID gir.")
+        raise ValueError("Test etmek için önce bir MAL Client ID gir veya ortak Client ID'yi tanımla.")
 
     # 1. Verify Client ID against public MAL API v2 endpoint (/v2/anime/1)
     client_id_ok = False
@@ -300,17 +342,32 @@ def _mal_http_json(
 
 
 def analyze_redirect_uri(redirect_uri: str, server_port: int | None = None) -> dict[str, Any]:
-    """Redirect URI'yi aktif sunucu portu ve MAL kurallarına göre analiz eder."""
+    """Redirect URI'yi sabit Mihon tarzı OAuth portu, aktif sunucu portu ve MAL kurallarına göre analiz eder."""
     port = int(server_port or config.DEFAULT_PORT)
-    expected = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
-    uri = (redirect_uri or "").strip() or expected
+    fixed_host = str(getattr(config, "MAL_OAUTH_CALLBACK_HOST", config.DEFAULT_HOST) or config.DEFAULT_HOST)
+    fixed_port = int(getattr(config, "MAL_OAUTH_CALLBACK_PORT", 47829))
+    fixed_path = str(getattr(config, "MAL_OAUTH_CALLBACK_PATH", "/callback") or "/callback")
+    expected_fixed = f"http://{fixed_host}:{fixed_port}{fixed_path}"
+    expected_main = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
+
+    uri = (redirect_uri or "").strip() or expected_fixed
     parsed = urllib.parse.urlparse(uri)
     host = (parsed.hostname or "").lower()
     uri_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    norm_path = parsed.path.rstrip("/") or "/"
     is_loopback = host in ("127.0.0.1", "localhost")
-    port_mismatch = bool(is_loopback and uri_port != port)
+
+    uses_fixed_port = bool(is_loopback and uri_port == fixed_port and norm_path in (fixed_path.rstrip("/"), "/api/sync/mal/oauth/callback"))
+    uses_main_port = bool(is_loopback and uri_port == port and norm_path == "/api/sync/mal/oauth/callback")
+
+    port_mismatch = bool(is_loopback and uri_port not in (fixed_port, port))
     has_trailing_slash = parsed.path.endswith("/") and parsed.path != "/"
-    wrong_path = parsed.path.rstrip("/") != "/api/sync/mal/oauth/callback"
+    wrong_path = bool(
+        is_loopback
+        and not uses_fixed_port
+        and not uses_main_port
+        and norm_path not in (fixed_path.rstrip("/"), "/api/sync/mal/oauth/callback")
+    )
     uses_localhost = host == "localhost"
 
     warnings: list[str] = []
@@ -318,10 +375,10 @@ def analyze_redirect_uri(redirect_uri: str, server_port: int | None = None) -> d
         warnings.append("Redirect URI geçerli bir http:// adresine sahip değil.")
     if port_mismatch:
         warnings.append(
-            f"Port uyuşmazlığı: Redirect URI '{uri_port}' portunu gösteriyor ama uygulama şu an '{port}' portunda çalışıyor! Callback uygulamaya ulaşamaz."
+            f"Port uyuşmazlığı: Redirect URI '{uri_port}' portunu gösteriyor ama uygulama sabit OAuth portu '{fixed_port}' veya aktif port '{port}' üzerinde dinliyor! Callback uygulamaya ulaşamaz."
         )
     if wrong_path:
-        warnings.append("Redirect URI yolu '/api/sync/mal/oauth/callback' olmalı.")
+        warnings.append(f"Redirect URI yolu '{fixed_path}' (önerilen) veya '/api/sync/mal/oauth/callback' olmalı.")
     if has_trailing_slash:
         warnings.append("Redirect URI sonunda '/' var; MAL API Konsolundaki App Redirect URL ile tek karakter bile farklıysa reddedilir.")
     if uses_localhost:
@@ -329,8 +386,11 @@ def analyze_redirect_uri(redirect_uri: str, server_port: int | None = None) -> d
 
     return {
         "redirect_uri": uri,
-        "expected_redirect_uri": expected,
+        "expected_redirect_uri": expected_fixed,
+        "expected_main_redirect_uri": expected_main,
+        "uses_fixed_port": uses_fixed_port,
         "server_port": port,
+        "fixed_oauth_port": fixed_port,
         "uri_port": uri_port,
         "port_mismatch": port_mismatch,
         "has_trailing_slash": has_trailing_slash,
@@ -466,7 +526,8 @@ def record_mal_oauth_callback_error(state: str, error: str, error_description: s
 
 def get_mal_oauth_diagnostics(server_port: int | None = None) -> dict[str, Any]:
     cfg = load_mal_api_settings()
-    has_sec = bool(cfg.get("client_secret"))
+    eff_cid, eff_sec, client_source = resolve_effective_mal_client(cfg)
+    has_sec = bool(eff_sec)
     r_info = analyze_redirect_uri(str(cfg.get("redirect_uri") or ""), server_port=server_port)
     with _OAUTH_LOCK:
         serialized = [_serialize_diag_entry(x, has_client_secret=has_sec) for x in _OAUTH_DIAG_HISTORY[-5:]]
@@ -475,8 +536,10 @@ def get_mal_oauth_diagnostics(server_port: int | None = None) -> dict[str, Any]:
         "ok": True,
         "oauth_connected": bool(cfg.get("access_token")),
         "oauth_username": str(cfg.get("oauth_username") or ""),
-        "has_client_id": bool(cfg.get("client_id")),
+        "has_client_id": bool(eff_cid),
+        "client_source": client_source,
         "has_client_secret": has_sec,
+        "callback_listener_active": is_ephemeral_oauth_listener_running(),
         "redirect_check": r_info,
         "latest_attempt": latest,
         "recent_attempts": list(reversed(serialized)),
@@ -493,7 +556,8 @@ def run_mal_oauth_preflight_diagnostics(
     MAL login.php & Cloudflare, MAL Client ID ve yerel Redirect URI/port uyumu) canlı test eder.
     """
     cfg = load_mal_api_settings()
-    cid = (client_id_override or str(cfg.get("client_id") or "")).strip()
+    eff_cid, _, _ = resolve_effective_mal_client(cfg)
+    cid = (client_id_override or eff_cid).strip()
     r_uri = (redirect_uri_override or str(cfg.get("redirect_uri") or "")).strip()
     r_info = analyze_redirect_uri(r_uri, server_port=server_port)
     ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -674,31 +738,330 @@ def run_mal_oauth_preflight_diagnostics(
     }
 
 
+def _load_persisted_oauth_pending() -> dict[str, dict[str, Any]]:
+    """Yeniden başlatma sonrası PKCE verifier kaybını önlemek için bekleyen OAuth oturumlarını SQLite'tan okur."""
+    now_t = time.time()
+    try:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                row = conn.execute(
+                    "SELECT value_json FROM settings WHERE setting_key = 'mal_oauth_pending'"
+                ).fetchone()
+            finally:
+                conn.close()
+        if not row:
+            return {}
+        data = json.loads(row["value_json"])
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(k): v
+            for k, v in data.items()
+            if isinstance(v, dict) and now_t - float(v.get("created", 0)) <= 1800
+        }
+    except Exception:
+        return {}
+
+
+def _save_persisted_oauth_pending(pending_map: dict[str, dict[str, Any]]) -> None:
+    try:
+        ts = db.now_iso()
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO settings (setting_key, value_json, updated_at)
+                    VALUES ('mal_oauth_pending', ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(pending_map, ensure_ascii=False), ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception:
+        pass
+
+
+def _post_mal_token_with_fallback(
+    form_data: dict[str, Any],
+    *,
+    client_id: str,
+    client_secret: str,
+    timeout: float = 12.0,
+) -> dict[str, Any]:
+    """
+    MAL /v1/oauth2/token isteğini form gövdesiyle gönderir; Client Secret varsa ve HTTP 401
+    dönerse RFC 6749 HTTP Basic Auth (Authorization: Basic) başlığıyla otomatik tekrar dener.
+    """
+    try:
+        return _mal_http_json(MAL_TOKEN_URL, method="POST", form_data=form_data, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and client_secret and client_id:
+            basic_raw = f"{client_id}:{client_secret}".encode("utf-8")
+            basic_b64 = base64.b64encode(basic_raw).decode("ascii")
+            basic_form = {k: v for k, v in form_data.items() if k not in ("client_id", "client_secret")}
+            return _mal_http_json(
+                MAL_TOKEN_URL,
+                method="POST",
+                headers={"Authorization": f"Basic {basic_b64}"},
+                form_data=basic_form,
+                timeout=timeout,
+            )
+        raise
+
+
+def render_mal_oauth_callback_http_response(qs: dict[str, list[str]]) -> tuple[int, bytes]:
+    """
+    Hem sabit geçici OAuth dinleyicisi (127.0.0.1:47829/callback) hem de ana sunucudaki
+    /api/sync/mal/oauth/callback için ortak HTML yanıtını üretir.
+    """
+    code = (qs.get("code", [""])[0] or "").strip()
+    state = (qs.get("state", [""])[0] or "").strip()
+    err = (qs.get("error", [""])[0] or "").strip()
+    err_desc = (
+        qs.get("error_description", [""])[0]
+        or qs.get("message", [""])[0]
+        or qs.get("hint", [""])[0]
+        or ""
+    ).strip()
+
+    if err:
+        diag_entry = record_mal_oauth_callback_error(state, err, err_desc)
+        diag_msg = html.escape(str(diag_entry.get("diagnosis_tr") or err))
+        safe_err = html.escape(err)
+        html_page = (
+            "<!doctype html><html lang='tr'><meta charset='utf-8'>"
+            "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:20px;text-align:center'>"
+            f"<h2>⚠️ MyAnimeList bağlantısı tamamlanamadı ({safe_err})</h2><p style='max-width:560px'>{diag_msg}</p>"
+            "<p style='color:#94a3b8'>Bu sekmeyi kapatıp Medya Günlüğü uygulamasına dönebilirsin.</p></body></html>"
+        )
+        return 400, html_page.encode("utf-8")
+
+    try:
+        res = complete_mal_oauth_callback(code, state)
+        uname = html.escape(str(res.get("username") or "MyAnimeList"))
+        html_page = (
+            "<!doctype html><html lang='tr'><meta charset='utf-8'>"
+            "<body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:12px;text-align:center;padding:20px'>"
+            "<div style='font-size:48px'>✅</div>"
+            f"<h2 style='margin:0;color:#4ade80'>{uname} hesabı bağlandı!</h2>"
+            "<p style='color:#94a3b8;max-width:460px'>Resmi MyAnimeList API v2 ve anlık 2 yönlü Anime/Manga eşitlemesi hazır. Bu sekmeyi kapatıp Medya Günlüğü'ne dönebilirsin.</p>"
+            "<script>setTimeout(function(){try{window.close();}catch(e){}},1800);</script>"
+            "</body></html>"
+        )
+        return 200, html_page.encode("utf-8")
+    except Exception as exc:
+        safe_exc = html.escape(str(exc))
+        html_page = (
+            "<!doctype html><html lang='tr'><meta charset='utf-8'>"
+            "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;padding:20px'>"
+            f"<h2>⚠️ Bağlantı tamamlanamadı</h2><p style='max-width:560px'>{safe_exc}</p>"
+            "<p style='color:#94a3b8'>Bu sekmeyi kapatıp Medya Günlüğü'nde tekrar deneyebilir veya adres çubuğundaki URL'yi manuel olarak yapıştırabilirsin.</p></body></html>"
+        )
+        return 400, html_page.encode("utf-8")
+
+
+class _EphemeralOAuthHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def _schedule_ephemeral_listener_shutdown(delay_sec: float) -> None:
+    global _CALLBACK_IDLE_TIMER
+    with _CALLBACK_SRV_LOCK:
+        if _CALLBACK_IDLE_TIMER is not None:
+            try:
+                _CALLBACK_IDLE_TIMER.cancel()
+            except Exception:
+                pass
+        t = threading.Timer(delay_sec, stop_ephemeral_oauth_listener)
+        t.daemon = True
+        t.start()
+        _CALLBACK_IDLE_TIMER = t
+
+
+def is_ephemeral_oauth_listener_running() -> bool:
+    with _CALLBACK_SRV_LOCK:
+        return _CALLBACK_SRV is not None
+
+
+def stop_ephemeral_oauth_listener() -> None:
+    """Sabit geçici OAuth callback portunu temiz şekilde kapatır."""
+    global _CALLBACK_SRV, _CALLBACK_SRV_BIND, _CALLBACK_IDLE_TIMER
+    srv_to_stop: ThreadingHTTPServer | None = None
+    with _CALLBACK_SRV_LOCK:
+        if _CALLBACK_IDLE_TIMER is not None:
+            try:
+                _CALLBACK_IDLE_TIMER.cancel()
+            except Exception:
+                pass
+            _CALLBACK_IDLE_TIMER = None
+        srv_to_stop = _CALLBACK_SRV
+        _CALLBACK_SRV = None
+        _CALLBACK_SRV_BIND = None
+    if srv_to_stop is not None:
+        try:
+            srv_to_stop.shutdown()
+        except Exception:
+            pass
+        try:
+            srv_to_stop.server_close()
+        except Exception:
+            pass
+
+
+def start_ephemeral_oauth_listener(
+    host: str | None = None,
+    port: int | None = None,
+    idle_timeout: float = 600.0,
+) -> dict[str, Any]:
+    """
+    Mihon'un özel geri dönüş şemasının masaüstü karşılığı:
+    Sadece OAuth2 girişi sırasında sabit yerel portta (varsayılan 127.0.0.1:47829/callback)
+    hafif bir dinleyici başlatır; başarılı girişten ~1.5 sn sonra veya bekleme süresi dolunca kapanır.
+    """
+    global _CALLBACK_SRV, _CALLBACK_SRV_BIND
+    bind_host = str(host or getattr(config, "MAL_OAUTH_CALLBACK_HOST", config.DEFAULT_HOST) or config.DEFAULT_HOST)
+    bind_port = int(getattr(config, "MAL_OAUTH_CALLBACK_PORT", 47829) if port is None else port)
+    cb_path = str(getattr(config, "MAL_OAUTH_CALLBACK_PATH", "/callback") or "/callback")
+
+    with _CALLBACK_SRV_LOCK:
+        if _CALLBACK_SRV is not None and _CALLBACK_SRV_BIND is not None:
+            cur_host, cur_port = _CALLBACK_SRV_BIND
+            if cur_host == bind_host and (bind_port == 0 or cur_port == bind_port):
+                actual_port = cur_port
+                already = True
+            else:
+                already = False
+        else:
+            already = False
+
+    if already:
+        _schedule_ephemeral_listener_shutdown(idle_timeout)
+        return {
+            "started": True,
+            "already_running": True,
+            "host": bind_host,
+            "port": actual_port,
+            "redirect_uri": f"http://{bind_host}:{actual_port}{cb_path}",
+        }
+
+    # Farklı bir port isteniyorsa önce eskisini kapat
+    stop_ephemeral_oauth_listener()
+
+    class _MalCallbackHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            norm = parsed.path.rstrip("/") or "/"
+            if norm == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
+            if norm not in (cb_path.rstrip("/"), "/api/sync/mal/oauth/callback"):
+                body = b"Not Found"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            qs = urllib.parse.parse_qs(parsed.query)
+            status, payload = render_mal_oauth_callback_http_response(qs)
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            if status == 200:
+                # Tarayıcı başarı sayfasını aldıktan hemen sonra geçici portu serbest bırak
+                _schedule_ephemeral_listener_shutdown(1.5)
+
+    try:
+        srv = _EphemeralOAuthHTTPServer((bind_host, bind_port), _MalCallbackHandler)
+    except OSError as exc:
+        return {
+            "started": False,
+            "error": str(exc),
+            "host": bind_host,
+            "port": bind_port,
+        }
+
+    actual_port = int(srv.server_address[1])
+    with _CALLBACK_SRV_LOCK:
+        _CALLBACK_SRV = srv
+        _CALLBACK_SRV_BIND = (bind_host, actual_port)
+
+    threading.Thread(target=srv.serve_forever, daemon=True, name="mal-oauth-callback-srv").start()
+    _schedule_ephemeral_listener_shutdown(idle_timeout)
+    return {
+        "started": True,
+        "already_running": False,
+        "host": bind_host,
+        "port": actual_port,
+        "redirect_uri": f"http://{bind_host}:{actual_port}{cb_path}",
+    }
+
+
 def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> dict[str, Any]:
     cfg = load_mal_api_settings()
-    client_id = str(cfg.get("client_id") or "").strip()
+    client_id, _, client_source = resolve_effective_mal_client(cfg)
     if not client_id:
-        raise ValueError("Önce MAL Client ID (API Key) girip kaydetmelisin.")
+        raise ValueError(
+            "MAL Client ID tanımlı değil. Ortak tek-tık bağlantı için backend/config.py içindeki "
+            "MAL_DEFAULT_PUBLIC_CLIENT_ID alanını doldur veya 'Gelişmiş API Ayarları'ndan kendi App Type: 'other' Client ID'ni gir."
+        )
 
     port = int(server_port or config.DEFAULT_PORT)
-    default_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
-    cb_uri = redirect_uri.strip() or str(cfg.get("redirect_uri") or "").strip() or default_cb
+    fixed_host = str(getattr(config, "MAL_OAUTH_CALLBACK_HOST", config.DEFAULT_HOST) or config.DEFAULT_HOST)
+    fixed_port = int(getattr(config, "MAL_OAUTH_CALLBACK_PORT", 47829))
+    fixed_cb = str(getattr(config, "MAL_DEFAULT_REDIRECT_URI", f"http://{fixed_host}:{fixed_port}/callback"))
+    main_cb = f"http://{config.DEFAULT_HOST}:{port}/api/sync/mal/oauth/callback"
+
+    explicit_cb = redirect_uri.strip() or str(cfg.get("redirect_uri") or "").strip()
+    cb_uri = explicit_cb or fixed_cb
+
+    # Sabit geçici OAuth portu hedefleniyorsa hafif callback sunucusunu otomatik başlat
+    parsed_cb = urllib.parse.urlparse(cb_uri)
+    cb_host = (parsed_cb.hostname or "").lower()
+    cb_port = parsed_cb.port or (443 if parsed_cb.scheme == "https" else 80)
+    listener_info: dict[str, Any] = {"started": False}
+    if cb_host in ("127.0.0.1", "localhost") and cb_port == fixed_port:
+        listener_info = start_ephemeral_oauth_listener(host=fixed_host, port=fixed_port)
+        if not listener_info.get("started") and not explicit_cb:
+            # 47829 başka bir program tarafından tutuluyorsa ana uygulama portuna sorunsuz düş
+            cb_uri = main_cb
+
     r_info = analyze_redirect_uri(cb_uri, server_port=port)
     state = secrets.token_hex(16)
-    # MAL OAuth2 PKCE uses code_challenge_method=plain (43..128 unreserved chars; pure hex avoids any parser quirks)
-    verifier = secrets.token_hex(32)
+    # Birebir Mihon (MyAnimeListApi.kt) PKCE standardı: 128 karakter URL-safe verifier + plain
+    verifier = secrets.token_hex(64)
 
+    persisted_snapshot: dict[str, dict[str, Any]] = {}
     with _OAUTH_LOCK:
-        # Clean stale sessions older than 15 minutes
         now_t = time.time()
-        stale = [k for k, v in _OAUTH_PENDING.items() if now_t - v.get("created", 0) > 900]
+        persisted = _load_persisted_oauth_pending()
+        for k, v in persisted.items():
+            _OAUTH_PENDING.setdefault(k, v)
+        stale = [k for k, v in _OAUTH_PENDING.items() if now_t - float(v.get("created", 0)) > 1800]
         for k in stale:
             _OAUTH_PENDING.pop(k, None)
         _OAUTH_PENDING[state] = {
             "verifier": verifier,
             "redirect_uri": cb_uri,
+            "client_source": client_source,
             "created": now_t,
         }
+        persisted_snapshot = dict(_OAUTH_PENDING)
         _OAUTH_DIAG_HISTORY.append(
             {
                 "state_key": state,
@@ -712,6 +1075,7 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
                 "browser_used": "Tarayıcı",
                 "browser_id": "system",
                 "isolated_mode": False,
+                "client_source": client_source,
                 "stage": "waiting_for_callback",
                 "callback_received": False,
                 "callback_at": "",
@@ -723,6 +1087,7 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
         )
         if len(_OAUTH_DIAG_HISTORY) > 10:
             del _OAUTH_DIAG_HISTORY[:-10]
+    _save_persisted_oauth_pending(persisted_snapshot)
 
     qs = urllib.parse.urlencode(
         {
@@ -739,6 +1104,8 @@ def start_mal_oauth(redirect_uri: str = "", server_port: int | None = None) -> d
         "login_url": MAL_LOGIN_URL,
         "state": state,
         "redirect_uri": cb_uri,
+        "client_source": client_source,
+        "callback_listener_active": bool(listener_info.get("started")),
         "redirect_check": r_info,
     }
 
@@ -754,8 +1121,18 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
                 item["error_code"] = "missing_code_or_state"
                 item["error_detail"] = "Callback isteğinde code veya state parametresi eksik."
         raise ValueError("MAL yetkilendirme kodu veya state parametresi eksik.")
+    persisted_after: dict[str, dict[str, Any]] | None = None
     with _OAUTH_LOCK:
         pending = _OAUTH_PENDING.pop(state, None)
+        if pending is None:
+            disk_pending = _load_persisted_oauth_pending()
+            pending = disk_pending.pop(state, None)
+            if pending is not None:
+                persisted_after = disk_pending
+        else:
+            disk_pending = _load_persisted_oauth_pending()
+            disk_pending.pop(state, None)
+            persisted_after = disk_pending
         diag_item = _find_diag_entry_locked(state)
         if not pending:
             if diag_item is not None:
@@ -763,16 +1140,19 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
                 diag_item["callback_received"] = True
                 diag_item["callback_at"] = db.now_iso()
                 diag_item["error_code"] = "invalid_or_expired_state"
-                diag_item["error_detail"] = "OAuth state eşleşmedi veya 15 dakikalık süre doldu."
+                diag_item["error_detail"] = "OAuth state eşleşmedi veya 30 dakikalık süre doldu."
         elif diag_item is not None:
             diag_item["callback_received"] = True
             diag_item["callback_at"] = db.now_iso()
+    if persisted_after is not None:
+        _save_persisted_oauth_pending(persisted_after)
     if not pending:
         raise ValueError("OAuth oturumu zaman aşımına uğradı veya geçersiz. Lütfen eski sekmeleri kapatıp tekrar '② İzin Sayfasını Aç'a tıkla.")
 
     cfg = load_mal_api_settings()
-    client_id = str(cfg.get("client_id") or "").strip()
-    client_secret = str(cfg.get("client_secret") or "").strip()
+    client_id, client_secret, client_source = resolve_effective_mal_client(cfg)
+    if pending.get("client_source") == "builtin":
+        client_secret = ""
     if not client_id:
         raise ValueError("MAL Client ID bulunamadı.")
 
@@ -787,7 +1167,12 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
         form["client_secret"] = client_secret
 
     try:
-        tok = _mal_http_json(MAL_TOKEN_URL, method="POST", form_data=form, timeout=12.0)
+        tok = _post_mal_token_with_fallback(
+            form,
+            client_id=client_id,
+            client_secret=client_secret,
+            timeout=12.0,
+        )
     except urllib.error.HTTPError as exc:
         body_err = exc.read(4096).decode("utf-8", errors="replace")
         err_code = f"http_{exc.code}"
@@ -844,6 +1229,7 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
             "refresh_token": refresh_token,
             "token_expires_at": int(time.time()) + expires_in - 60,
             "oauth_username": oauth_user,
+            "two_way_push_on_edit": True,
         }
     )
     if oauth_user:
@@ -857,7 +1243,7 @@ def complete_mal_oauth_callback(code: str, state: str) -> dict[str, Any]:
             diag_item["error_code"] = ""
             diag_item["error_detail"] = ""
 
-    return {"ok": True, "username": oauth_user}
+    return {"ok": True, "username": oauth_user, "two_way_push_on_edit": True, "client_source": client_source}
 
 
 def complete_mal_oauth_from_url(callback_url: str) -> dict[str, Any]:
@@ -878,12 +1264,17 @@ def complete_mal_oauth_from_url(callback_url: str) -> dict[str, Any]:
         raise ValueError("Yapıştırılan metinde geçerli bir 'code' parametresi bulunamadı.")
     if not state:
         with _OAUTH_LOCK:
-            if _OAUTH_PENDING:
-                state = max(_OAUTH_PENDING.items(), key=lambda kv: kv[1].get("created", 0))[0]
-    return complete_mal_oauth_callback(code, state)
+            combined = _load_persisted_oauth_pending()
+            combined.update(_OAUTH_PENDING)
+            if combined:
+                state = max(combined.items(), key=lambda kv: float(kv[1].get("created", 0)))[0]
+    res = complete_mal_oauth_callback(code, state)
+    _schedule_ephemeral_listener_shutdown(0.2)
+    return res
 
 
 def disconnect_mal_oauth() -> None:
+    _schedule_ephemeral_listener_shutdown(0.1)
     save_mal_api_settings(
         {
             "access_token": "",
@@ -903,14 +1294,13 @@ def _get_valid_oauth_access_token(cfg: dict[str, Any] | None = None) -> str:
     exp = int(c.get("token_expires_at") or 0)
     if exp > 0 and time.time() >= exp:
         ref = str(c.get("refresh_token") or "").strip()
-        cid = str(c.get("client_id") or "").strip()
-        csec = str(c.get("client_secret") or "").strip()
+        cid, csec, _ = resolve_effective_mal_client(c)
         if ref and cid:
             try:
                 form = {"client_id": cid, "grant_type": "refresh_token", "refresh_token": ref}
                 if csec:
                     form["client_secret"] = csec
-                tok = _mal_http_json(MAL_TOKEN_URL, method="POST", form_data=form, timeout=10.0)
+                tok = _post_mal_token_with_fallback(form, client_id=cid, client_secret=csec, timeout=10.0)
                 new_at = str(tok.get("access_token") or "").strip()
                 new_rt = str(tok.get("refresh_token") or ref).strip()
                 exp_in = int(tok.get("expires_in") or 3600)
@@ -1026,20 +1416,27 @@ def fetch_mal_api_v2_list(
         raise ValueError("MAL API v2 için Client ID veya OAuth2 bağlantısı gereklidir.")
 
     list_slug = "animelist" if media_type == "anime" else "mangalist"
-    # Official MAL API v2 uses plain `list_status` (NOT brace subfields like list_status{...} which return HTTP 400!)
+    # Official MAL API v2 uses flat comma-separated fields (NO GraphQL-style curly braces like authors{...} or list_status{...}!)
     if media_type == "anime":
         rich_fields = "list_status,num_episodes,main_picture,start_date,studios"
+        mid_fields = "list_status,num_episodes,main_picture,start_date"
         min_fields = "list_status,num_episodes,main_picture"
     else:
-        rich_fields = "list_status,num_chapters,main_picture,start_date,authors{first_name,last_name}"
+        rich_fields = "list_status,num_chapters,main_picture,start_date,authors"
+        mid_fields = "list_status,num_chapters,main_picture,start_date"
         min_fields = "list_status,num_chapters,main_picture"
     if include_synopsis:
         rich_fields += ",synopsis"
+        mid_fields += ",synopsis"
 
     qs_rich = urllib.parse.urlencode({"fields": rich_fields, "limit": "1000", "nsfw": "true"})
+    qs_mid = urllib.parse.urlencode({"fields": mid_fields, "limit": "1000"})
     qs_min = urllib.parse.urlencode({"fields": min_fields, "limit": "1000"})
     next_url: str | None = f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs_rich}"
-    fallback_min_url = f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs_min}"
+    fallback_urls = [
+        f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs_mid}",
+        f"{MAL_API_BASE}/users/{target_user}/{list_slug}?{qs_min}",
+    ]
     used_min_fallback = False
     items: list[dict[str, Any]] = []
 
@@ -1049,14 +1446,21 @@ def fetch_mal_api_v2_list(
         try:
             payload = _mal_http_json(next_url, headers=headers, timeout=12.0)
         except urllib.error.HTTPError as exc:
-            # If first page failed with 400 on extended fields/nsfw, retry cleanly with guaranteed minimal fields
+            # If first page failed with 400 on extended fields/nsfw, try mid-tier (preserving dates/synopsis) then minimal fields
             if exc.code == 400 and page_idx == 0 and not used_min_fallback:
                 used_min_fallback = True
-                try:
-                    payload = _mal_http_json(fallback_min_url, headers=headers, timeout=12.0)
-                except urllib.error.HTTPError as exc2:
-                    detail2 = _extract_mal_http_error(exc2)
-                    raise ValueError(f"MAL API v2 {media_type} listesi çekilemedi: {detail2}") from exc2
+                payload = None
+                last_fb_exc: urllib.error.HTTPError = exc
+                for fb_url in fallback_urls:
+                    try:
+                        payload = _mal_http_json(fb_url, headers=headers, timeout=12.0)
+                        break
+                    except urllib.error.HTTPError as exc2:
+                        last_fb_exc = exc2
+                        continue
+                if payload is None:
+                    detail2 = _extract_mal_http_error(last_fb_exc)
+                    raise ValueError(f"MAL API v2 {media_type} listesi çekilemedi: {detail2}") from last_fb_exc
             else:
                 detail = _extract_mal_http_error(exc)
                 if exc.code == 401:
@@ -1121,9 +1525,10 @@ def push_entry_to_mal(entry: dict[str, Any], access_token: str = "") -> dict[str
     form = build_mal_push_form(entry, media_type)
     url = f"{MAL_API_BASE}/{media_type}/{mal_id}/my_list_status"
     cfg = load_mal_api_settings()
+    eff_cid, _, _ = resolve_effective_mal_client(cfg)
     hdrs = {"Authorization": f"Bearer {token}"}
-    if cfg.get("client_id"):
-        hdrs["X-MAL-CLIENT-ID"] = str(cfg["client_id"])
+    if eff_cid:
+        hdrs["X-MAL-CLIENT-ID"] = eff_cid
     try:
         res = _mal_http_json(
             url,
@@ -1177,9 +1582,12 @@ def push_linked_entries_to_mal(entry_id: int | None = None, limit: int = 50) -> 
 
 
 def maybe_auto_push_entry_async(entry: dict[str, Any]) -> None:
-    """2 yönlü otomatik gönderim açıksa güncellenen MAL kaydını arka planda (engel olmadan) MAL'a yollar."""
+    """2 yönlü otomatik gönderim açıksa güncellenen MAL Anime/Manga kaydını arka planda (engel olmadan) MAL'a yollar."""
+    cat = str(entry.get("category") or "").strip().lower()
+    if cat not in ("anime", "manga"):
+        return
     ext = str(entry.get("external_id") or "")
-    if not ext.startswith("mal:"):
+    if not ext.startswith(f"mal:{cat}:"):
         return
     cfg = load_mal_api_settings()
     if not cfg.get("two_way_push_on_edit") or not cfg.get("access_token"):
@@ -1187,7 +1595,9 @@ def maybe_auto_push_entry_async(entry: dict[str, Any]) -> None:
 
     def _worker() -> None:
         try:
-            push_entry_to_mal(entry)
+            r = push_entry_to_mal(entry)
+            if r.get("pushed"):
+                save_mal_sync_meta(source="api_v2_auto_push")
         except Exception:
             pass
 
@@ -1384,7 +1794,7 @@ def sync_mal_smart_pull(
 
     cfg = load_mal_api_settings()
     access_token = _get_valid_oauth_access_token(cfg)
-    client_id = str(cfg.get("client_id") or "").strip()
+    client_id, _, _ = resolve_effective_mal_client(cfg)
     include_synopsis = bool(cfg.get("include_synopsis", True))
 
     effective_user = username.strip() or str(cfg.get("oauth_username") or "").strip()
@@ -1434,6 +1844,88 @@ def sync_mal_smart_pull(
         "method_label": method_label,
         "warnings": warnings,
         **stats,
+    }
+
+
+def sync_mal_bidirectional(
+    *,
+    include_anime: bool = True,
+    include_manga: bool = True,
+    mode: str = "smart",
+    push_limit: int = 50,
+) -> dict[str, Any]:
+    """
+    Mihon tarzı tek tık 2 yönlü MAL eşitleme (YALNIZCA Anime ve Manga kayıtları):
+    1) Önceki eşitlemeden sonra yerelde değiştirilmiş bağlı Anime/Manga kayıtlarını MAL'a gönderir.
+    2) Ardından güncel MAL Anime/Manga listesini çekip yerel kütüphaneyle birleştirir.
+    (Bölüm Isı Haritası kesinlikle MAL'a gönderilmez.)
+    """
+    if not include_anime and not include_manga:
+        raise ValueError("En az Anime veya Manga seçili olmalı.")
+
+    cfg = load_mal_api_settings()
+    token = _get_valid_oauth_access_token(cfg)
+    if not token:
+        raise ValueError("Tek tık 2 yönlü eşitleme için önce 'MyAnimeList ile Bağlan' üzerinden hesabını bağla.")
+
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            meta_row = conn.execute("SELECT value_json FROM settings WHERE setting_key = 'mal_sync'").fetchone()
+            meta = json.loads(meta_row["value_json"]) if meta_row else {}
+            last_sync = str(meta.get("last_sync") or "").strip()
+
+            allowed_cats: list[str] = []
+            if include_anime:
+                allowed_cats.append("anime")
+            if include_manga:
+                allowed_cats.append("manga")
+            placeholders = ", ".join("?" for _ in allowed_cats)
+
+            # İlk eşitleme değilse, son eşitlemeden beri yerelde değiştirilmiş MAL kayıtlarını bul
+            modified_rows: list[sqlite3.Row] = []
+            if last_sync:
+                modified_rows = conn.execute(
+                    f"""
+                    SELECT * FROM entries
+                    WHERE category IN ({placeholders})
+                      AND external_id LIKE 'mal:%'
+                      AND updated_at > ?
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (*allowed_cats, last_sync, max(1, min(200, int(push_limit or 50)))),
+                ).fetchall()
+        finally:
+            conn.close()
+
+    pushed = 0
+    push_failed = 0
+    push_errors: list[str] = []
+    for row in modified_rows:
+        ent = db.row_to_dict(row)
+        try:
+            r = push_entry_to_mal(ent, access_token=token)
+            if r.get("pushed"):
+                pushed += 1
+        except Exception as exc:
+            push_failed += 1
+            push_errors.append(f"{ent['title']}: {exc}")
+        if len(modified_rows) > 1:
+            time.sleep(0.2)
+
+    pull_res = sync_mal_smart_pull(
+        username="",
+        include_anime=include_anime,
+        include_manga=include_manga,
+        mode=mode,
+    )
+    return {
+        **pull_res,
+        "pushed": pushed,
+        "push_failed": push_failed,
+        "push_errors": push_errors[:5],
+        "bidirectional": True,
     }
 
 
@@ -1680,3 +2172,161 @@ def fill_mal_covers(limit: int = 12) -> dict[str, Any]:
             conn.close()
 
     return {"ok": True, "filled": filled, "remaining": int(remaining)}
+
+
+# -------------------- Phase 4: Official MAL Import XML Export (OAuth-Free 2-Way Fallback) --------------------
+
+def _xml_cdata(text: str) -> str:
+    safe = str(text or "").replace("]]>", "]]]]><![CDATA[>")
+    return f"<![CDATA[{safe}]]>"
+
+
+def _mal_xml_status(local_status: str, media_type: str) -> str:
+    st = str(local_status or "planned").strip().lower()
+    if media_type == "manga":
+        return {
+            "in_progress": "Reading",
+            "completed": "Completed",
+            "on_hold": "On-Hold",
+            "dropped": "Dropped",
+            "planned": "Plan to Read",
+        }.get(st, "Plan to Read")
+    return {
+        "in_progress": "Watching",
+        "completed": "Completed",
+        "on_hold": "On-Hold",
+        "dropped": "Dropped",
+        "planned": "Plan to Watch",
+    }.get(st, "Plan to Watch")
+
+
+def build_mal_export_xml(media_type: str = "anime") -> dict[str, Any]:
+    """
+    Uygulamadaki MAL bağlı Anime veya Manga kayıtlarını doğrudan https://myanimelist.net/import.php
+    sayfasına yüklenebilen resmi MyAnimeList XML formatında dışa aktarır (OAuth2 gerektirmez!).
+    """
+    mtype = str(media_type or "anime").strip().lower()
+    if mtype not in ("anime", "manga"):
+        raise ValueError("MAL XML dışa aktarma sadece 'anime' veya 'manga' için desteklenir.")
+
+    with db.DB_LOCK:
+        conn = db.get_db()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM entries WHERE category = ? ORDER BY title COLLATE NOCASE ASC",
+                (mtype,),
+            ).fetchall()
+            meta_row = conn.execute("SELECT value_json FROM settings WHERE setting_key = 'mal_sync'").fetchone()
+            api_cfg = load_mal_api_settings(conn)
+        finally:
+            conn.close()
+
+    meta = json.loads(meta_row["value_json"]) if meta_row else {}
+    username = str(meta.get("username") or api_cfg.get("oauth_username") or "MedyaGunlugu").strip()
+
+    prefix = f"mal:{mtype}:"
+    linked_entries: list[tuple[str, dict[str, Any]]] = []
+    skipped_unlinked = 0
+    for r in rows:
+        d = db.row_to_dict(r)
+        ext = str(d.get("external_id") or "").strip()
+        if ext.startswith(prefix):
+            mal_id = ext.removeprefix(prefix).strip()
+            if mal_id.isdigit():
+                linked_entries.append((mal_id, d))
+                continue
+        skipped_unlinked += 1
+
+    if not linked_entries:
+        raise ValueError(
+            f"MAL kimliğine bağlı (mal:{mtype}:ID) {mtype} kaydı bulunamadı. "
+            "Önce MAL listenizi bir kez içe aktarın (API, kullanıcı adı veya .xml.gz ile)."
+        )
+
+    export_type = "1" if mtype == "anime" else "2"
+    counts = {"in_progress": 0, "completed": 0, "on_hold": 0, "dropped": 0, "planned": 0}
+    for _, ent in linked_entries:
+        st_k = ent.get("status") or "planned"
+        if st_k in counts:
+            counts[st_k] += 1
+
+    lines: list[str] = [
+        '<?xml version="1.0" encoding="UTF-8" ?>',
+        "<!-- Generated by Medya Gunlugu — Ready for https://myanimelist.net/import.php -->",
+        "<myanimelist>",
+        "  <myinfo>",
+        "    <user_id>0</user_id>",
+        f"    <user_name>{html.escape(username)}</user_name>",
+        f"    <user_export_type>{export_type}</user_export_type>",
+    ]
+    if mtype == "anime":
+        lines.extend([
+            f"    <user_total_anime>{len(linked_entries)}</user_total_anime>",
+            f"    <user_total_watching>{counts['in_progress']}</user_total_watching>",
+            f"    <user_total_completed>{counts['completed']}</user_total_completed>",
+            f"    <user_total_onhold>{counts['on_hold']}</user_total_onhold>",
+            f"    <user_total_dropped>{counts['dropped']}</user_total_dropped>",
+            f"    <user_total_plantowatch>{counts['planned']}</user_total_plantowatch>",
+        ])
+    else:
+        lines.extend([
+            f"    <user_total_manga>{len(linked_entries)}</user_total_manga>",
+            f"    <user_total_reading>{counts['in_progress']}</user_total_reading>",
+            f"    <user_total_completed>{counts['completed']}</user_total_completed>",
+            f"    <user_total_onhold>{counts['on_hold']}</user_total_onhold>",
+            f"    <user_total_dropped>{counts['dropped']}</user_total_dropped>",
+            f"    <user_total_plantoread>{counts['planned']}</user_total_plantoread>",
+        ])
+    lines.append("  </myinfo>")
+
+    for mal_id, ent in linked_entries:
+        score = max(0, min(10, int(round(float(ent.get("rating") or 0)))))
+        prog = max(0, int(round(float(ent.get("progress_current") or 0))))
+        total = max(0, int(round(float(ent.get("progress_total") or 0))))
+        sd = db.parse_flexible_date(ent.get("start_date")) or "0000-00-00"
+        ed = db.parse_flexible_date(ent.get("end_date")) or "0000-00-00"
+        status_str = _mal_xml_status(ent.get("status") or "planned", mtype)
+        notes = str(ent.get("notes") or "").strip()[:500]
+
+        if mtype == "anime":
+            lines.extend([
+                "  <anime>",
+                f"    <series_animedb_id>{mal_id}</series_animedb_id>",
+                f"    <series_title>{_xml_cdata(ent.get('title') or '')}</series_title>",
+                f"    <series_episodes>{total}</series_episodes>",
+                f"    <my_watched_episodes>{prog}</my_watched_episodes>",
+                f"    <my_start_date>{sd}</my_start_date>",
+                f"    <my_finish_date>{ed}</my_finish_date>",
+                f"    <my_score>{score}</my_score>",
+                f"    <my_status>{status_str}</my_status>",
+                f"    <my_comments>{_xml_cdata(notes)}</my_comments>",
+                "    <update_on_import>1</update_on_import>",
+                "  </anime>",
+            ])
+        else:
+            lines.extend([
+                "  <manga>",
+                f"    <manga_mangadb_id>{mal_id}</manga_mangadb_id>",
+                f"    <manga_title>{_xml_cdata(ent.get('title') or '')}</manga_title>",
+                f"    <manga_chapters>{total}</manga_chapters>",
+                f"    <my_read_chapters>{prog}</my_read_chapters>",
+                f"    <my_start_date>{sd}</my_start_date>",
+                f"    <my_finish_date>{ed}</my_finish_date>",
+                f"    <my_score>{score}</my_score>",
+                f"    <my_status>{status_str}</my_status>",
+                f"    <my_comments>{_xml_cdata(notes)}</my_comments>",
+                "    <update_on_import>1</update_on_import>",
+                "  </manga>",
+            ])
+
+    lines.append("</myanimelist>")
+    xml_text = "\n".join(lines) + "\n"
+    safe_user = re.sub(r"[^A-Za-z0-9_-]", "_", username) or "list"
+    return {
+        "ok": True,
+        "media_type": mtype,
+        "exported_count": len(linked_entries),
+        "skipped_unlinked": skipped_unlinked,
+        "filename": f"mal_{mtype}_{safe_user}.xml",
+        "xml": xml_text,
+    }

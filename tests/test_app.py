@@ -1192,6 +1192,7 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
 
                 self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
         finally:
+            mal_sync.stop_ephemeral_oauth_listener()
             msrv.shutdown()
             msrv.server_close()
 
@@ -1505,6 +1506,398 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         finally:
             cdn_srv.shutdown()
             cdn_srv.server_close()
+
+    def test_21_mal_phase4_xml_export_and_api_hardening(self) -> None:
+        import urllib.parse
+        import xml.etree.ElementTree as ET
+        from unittest.mock import patch
+        from backend.services import mal_sync
+
+        # 1. Seed MAL-linked Anime (with CDATA edge-case), MAL-linked Manga, and an unlinked local Anime
+        self.req("POST", "/api/entries", {
+            "title": "Frieren Export Test",
+            "category": "anime",
+            "status": "completed",
+            "start_date": "2025-10-01",
+            "end_date": "2025-10-20",
+            "progress_current": 28,
+            "progress_total": 28,
+            "rating": 10,
+            "notes": "Great ending ]]> worth watching!",
+            "external_id": "mal:anime:52991",
+        })
+        self.req("POST", "/api/entries", {
+            "title": "Unlinked Local Anime",
+            "category": "anime",
+            "status": "in_progress",
+            "progress_current": 3,
+        })
+        self.req("POST", "/api/entries", {
+            "title": "Berserk Export Test",
+            "category": "manga",
+            "status": "in_progress",
+            "start_date": "2026-01-05",
+            "progress_current": 210,
+            "progress_total": 376,
+            "rating": 9.5,
+            "notes": "Masterpiece art",
+            "external_id": "mal:manga:2",
+        })
+
+        # 2. Export Anime MAL XML (both JSON wrapper and raw application/xml download)
+        st, _, raw = self.req("GET", "/api/sync/mal/export-xml?type=anime&format=json")
+        self.assertEqual(st, 200)
+        j_anime = json.loads(raw)
+        self.assertGreaterEqual(j_anime["exported_count"], 1)
+        self.assertGreaterEqual(j_anime["skipped_unlinked"], 1)
+        self.assertTrue(j_anime["filename"].endswith(".xml"))
+
+        st_xml, ctype_xml, xml_bytes = self.req("GET", "/api/sync/mal/export-xml?type=anime")
+        self.assertEqual(st_xml, 200)
+        self.assertIn("application/xml", ctype_xml)
+        root = ET.fromstring(xml_bytes)
+        self.assertEqual(root.findtext("./myinfo/user_export_type"), "1")
+        frieren_node = next(
+            (n for n in root.findall("./anime") if n.findtext("series_animedb_id") == "52991"),
+            None,
+        )
+        self.assertIsNotNone(frieren_node)
+        self.assertEqual(frieren_node.findtext("my_status"), "Completed")
+        self.assertEqual(frieren_node.findtext("my_score"), "10")
+        self.assertEqual(frieren_node.findtext("my_watched_episodes"), "28")
+        self.assertEqual(frieren_node.findtext("update_on_import"), "1")
+        self.assertIn("]]>", frieren_node.findtext("my_comments") or "")
+
+        # Round-trip check: our own MAL XML parser cleanly parses back the exported XML!
+        rt_type, rt_items = mal_sync.parse_mal_xml_bytes(xml_bytes)
+        self.assertEqual(rt_type, "anime")
+        self.assertTrue(any(it["external_id"] == "mal:anime:52991" and it["progress_current"] == 28 for it in rt_items))
+
+        # 3. Export Manga MAL XML
+        st_m, _, m_xml_bytes = self.req("GET", "/api/sync/mal/export-xml?type=manga")
+        self.assertEqual(st_m, 200)
+        m_root = ET.fromstring(m_xml_bytes)
+        self.assertEqual(m_root.findtext("./myinfo/user_export_type"), "2")
+        berserk_node = next(
+            (n for n in m_root.findall("./manga") if n.findtext("manga_mangadb_id") == "2"),
+            None,
+        )
+        self.assertIsNotNone(berserk_node)
+        self.assertEqual(berserk_node.findtext("my_status"), "Reading")
+        self.assertEqual(berserk_node.findtext("my_read_chapters"), "210")
+        self.assertEqual(berserk_node.findtext("update_on_import"), "1")
+
+        # 4. Persisted SQLite OAuth pending survives RAM wipe + Basic Auth token fallback + clear_client_secret + flat manga fields
+        seen_fields: list[str] = []
+        basic_expected = "Basic " + base64.b64encode(b"BASIC_CID_88:BASIC_SEC_99").decode("ascii")
+
+        class HardenedMalHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                if parsed.path == "/v2/users/@me":
+                    body = json.dumps({"id": 99, "name": "HardenedUser"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if parsed.path == "/v2/users/Tarik366/mangalist":
+                    f_val = qs.get("fields", [""])[0]
+                    seen_fields.append(f_val)
+                    # Reject curly braces AND reject 'authors' to verify mid-tier fallback preserves start_date + synopsis!
+                    if "{" in f_val or "authors" in f_val:
+                        body = json.dumps({"error": "bad_request", "message": "invalid field"}).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    body = json.dumps({
+                        "data": [{
+                            "node": {
+                                "id": 13,
+                                "title": "One Piece",
+                                "num_chapters": 1100,
+                                "start_date": "1997-07-22",
+                                "synopsis": "Pirate King adventure.",
+                            },
+                            "list_status": {"status": "reading", "score": 10, "num_chapters_read": 1050},
+                        }],
+                        "paging": {},
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                # Reject form-body auth (401) and require HTTP Basic Auth to test automatic fallback!
+                if self.headers.get("Authorization") != basic_expected:
+                    body = json.dumps({"error": "invalid_client", "message": "use basic auth"}).encode("utf-8")
+                    self.send_response(401)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                body = json.dumps({"access_token": "BASIC_OK_TOK", "refresh_token": "BASIC_REF", "expires_in": 3600}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        msrv = AppHTTPServer(("127.0.0.1", 0), HardenedMalHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(mal_sync, "MAL_API_BASE", f"http://127.0.0.1:{mp}/v2"), \
+                 patch.object(mal_sync, "MAL_TOKEN_URL", f"http://127.0.0.1:{mp}/v1/oauth2/token"):
+                # 4a. Manga API v2 uses NO curly braces and mid-tier fallback preserves start_date + synopsis
+                items = mal_sync.fetch_mal_api_v2_list("Tarik366", "manga", client_id="BASIC_CID_88", include_synopsis=True)
+                self.assertEqual(len(items), 1)
+                self.assertTrue(all("{" not in f for f in seen_fields), f"Curly braces sent in fields: {seen_fields}")
+                self.assertEqual(items[0]["release_date"], "1997-07-22")
+                self.assertIn("Pirate King", items[0]["synopsis"])
+
+                # 4b. OAuth start -> wipe RAM _OAUTH_PENDING -> verify backup redacts mal_oauth_pending -> callback succeeds via SQLite + Basic Auth fallback!
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"client_id": "BASIC_CID_88", "client_secret": "BASIC_SEC_99"}})
+                st, _, s_raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                self.assertEqual(st, 200)
+                state_tok = json.loads(s_raw)["state"]
+
+                with mal_sync._OAUTH_LOCK:
+                    mal_sync._OAUTH_PENDING.clear()
+
+                _, _, exp_raw = self.req("GET", "/api/export")
+                self.assertNotIn("mal_oauth_pending", json.loads(exp_raw).get("settings", {}))
+
+                st_cb, _, cb_html = self.req("GET", f"/api/sync/mal/oauth/callback?code=CODE_BASIC_123&state={state_tok}")
+                self.assertEqual(st_cb, 200)
+                self.assertIn("HardenedUser", cb_html.decode("utf-8"))
+
+                # 4c. clear_client_secret removes ONLY client_secret while keeping client_id intact!
+                st_cs, _, cs_raw = self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_client_secret": True}})
+                self.assertEqual(st_cs, 200)
+                api_after = json.loads(cs_raw)["api"]
+                self.assertTrue(api_after["has_client_id"])
+                self.assertFalse(api_after["has_client_secret"])
+
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+        finally:
+            mal_sync.stop_ephemeral_oauth_listener()
+            msrv.shutdown()
+            msrv.server_close()
+
+    def test_22_mihon_style_mal_oauth_ephemeral_port_and_sync(self) -> None:
+        import socket
+        import time
+        import urllib.parse
+        from unittest.mock import patch
+        from backend.services import mal_sync
+
+        # Pick an unused local port to test the ephemeral fixed OAuth callback server safely
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s_tmp:
+            s_tmp.bind(("127.0.0.1", 0))
+            test_cb_port = int(s_tmp.getsockname()[1])
+        test_cb_uri = f"http://127.0.0.1:{test_cb_port}/callback"
+
+        token_forms_seen: list[dict[str, str]] = []
+        patches_seen: list[tuple[str, dict[str, str]]] = []
+        mal_pull_state = {"anime_ep": 4, "manga_ch": 10}
+
+        class MihonMockMalHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/v2/users/@me":
+                    body = json.dumps({"id": 777, "name": "MihonTester"}).encode("utf-8")
+                    self.send_response(200)
+                elif parsed.path == "/v2/users/@me/animelist":
+                    body = json.dumps({
+                        "data": [{
+                            "node": {"id": 9100, "title": "Mihon Test Anime 9100", "num_episodes": 28, "start_date": "2023-09-29"},
+                            "list_status": {"status": "watching", "score": 9, "num_watched_episodes": mal_pull_state["anime_ep"]},
+                        }],
+                        "paging": {},
+                    }).encode("utf-8")
+                    self.send_response(200)
+                elif parsed.path == "/v2/users/@me/mangalist":
+                    body = json.dumps({
+                        "data": [{
+                            "node": {"id": 9200, "title": "Mihon Test Manga 9200", "num_chapters": 327, "start_date": "1998-09-03"},
+                            "list_status": {"status": "reading", "score": 10, "num_chapters_read": mal_pull_state["manga_ch"]},
+                        }],
+                        "paging": {},
+                    }).encode("utf-8")
+                    self.send_response(200)
+                else:
+                    body = b"{}"
+                    self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_form = self.rfile.read(length).decode("utf-8", errors="replace")
+                parsed_form = {k: v[0] for k, v in urllib.parse.parse_qs(raw_form).items()}
+                token_forms_seen.append(parsed_form)
+                body = json.dumps({
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "access_token": "MIHON_ACCESS_TOKEN",
+                    "refresh_token": "MIHON_REFRESH_TOKEN",
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PATCH(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_form = self.rfile.read(length).decode("utf-8", errors="replace")
+                parsed_form = {k: v[0] for k, v in urllib.parse.parse_qs(raw_form).items()}
+                patches_seen.append((self.path, parsed_form))
+                body = json.dumps({"status": parsed_form.get("status", "watching")}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        msrv = AppHTTPServer(("127.0.0.1", 0), MihonMockMalHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(config, "MAL_DEFAULT_PUBLIC_CLIENT_ID", "MIHON_PUBLIC_CID_999"), \
+                 patch.object(config, "MAL_OAUTH_CALLBACK_PORT", test_cb_port), \
+                 patch.object(config, "MAL_DEFAULT_REDIRECT_URI", test_cb_uri), \
+                 patch.object(mal_sync, "MAL_API_BASE", f"http://127.0.0.1:{mp}/v2"), \
+                 patch.object(mal_sync, "MAL_TOKEN_URL", f"http://127.0.0.1:{mp}/v1/oauth2/token"):
+
+                # Ensure user DB has NO personal Client ID saved
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+
+                # 1. Status reflects zero-config builtin Public Client ID & fixed callback URI
+                st, _, raw = self.req("GET", "/api/sync/mal/status")
+                self.assertEqual(st, 200)
+                api_meta = json.loads(raw)["api"]
+                self.assertTrue(api_meta["has_client_id"])
+                self.assertTrue(api_meta["has_builtin_client_id"])
+                self.assertFalse(api_meta["has_custom_client_id"])
+                self.assertEqual(api_meta["client_source"], "builtin")
+                self.assertFalse(api_meta["has_client_secret"])
+                self.assertEqual(api_meta["default_redirect_uri"], test_cb_uri)
+
+                # 2. 1-click OAuth start -> 128-char PKCE verifier + ephemeral callback listener bound on fixed port!
+                st, _, s_raw = self.req("POST", "/api/sync/mal/oauth/start", {"open_browser": False})
+                self.assertEqual(st, 200)
+                s_data = json.loads(s_raw)
+                self.assertTrue(s_data["callback_listener_active"])
+                self.assertEqual(s_data["client_source"], "builtin")
+                self.assertEqual(s_data["redirect_uri"], test_cb_uri)
+                auth_qs = urllib.parse.parse_qs(urllib.parse.urlparse(s_data["auth_url"]).query)
+                self.assertEqual(auth_qs["client_id"][0], "MIHON_PUBLIC_CID_999")
+                self.assertEqual(auth_qs["code_challenge_method"][0], "plain")
+                self.assertEqual(len(auth_qs["code_challenge"][0]), 128)
+                self.assertEqual(auth_qs["redirect_uri"][0], test_cb_uri)
+                self.assertTrue(mal_sync.is_ephemeral_oauth_listener_running())
+
+                # 3. Browser hits the dedicated ephemeral fixed port (NOT main app port!)
+                cb_url = f"{test_cb_uri}?code=MIHON_AUTH_CODE_555&state={s_data['state']}"
+                with urllib.request.urlopen(cb_url, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    cb_html = resp.read().decode("utf-8")
+                    self.assertIn("MihonTester", cb_html)
+
+                # Verify NO client_secret sent to MAL token endpoint & 128-char PKCE code_verifier matched!
+                self.assertEqual(len(token_forms_seen), 1)
+                self.assertEqual(token_forms_seen[0]["client_id"], "MIHON_PUBLIC_CID_999")
+                self.assertNotIn("client_secret", token_forms_seen[0])
+                self.assertEqual(token_forms_seen[0]["code_verifier"], auth_qs["code_challenge"][0])
+
+                # Verify two_way_push_on_edit auto-enabled on connect!
+                st, _, st_raw = self.req("GET", "/api/sync/mal/status")
+                api_conn = json.loads(st_raw)["api"]
+                self.assertTrue(api_conn["oauth_connected"])
+                self.assertEqual(api_conn["oauth_username"], "MihonTester")
+                self.assertTrue(api_conn["two_way_push_on_edit"])
+
+                # 4. 1-click "MAL ile Eşitle" (/api/sync/mal/sync-all) pulls Anime & Manga
+                st, _, sync1_raw = self.req("POST", "/api/sync/mal/sync-all", {"include_anime": True, "include_manga": True})
+                self.assertEqual(st, 200)
+                sync1 = json.loads(sync1_raw)
+                self.assertTrue(sync1["bidirectional"])
+                self.assertEqual(sync1["added"], 2)
+
+                _, _, entries_raw = self.req("GET", "/api/entries")
+                all_ents = json.loads(entries_raw)["entries"]
+                anime_ent = next(e for e in all_ents if e.get("external_id") == "mal:anime:9100")
+                manga_ent = next(e for e in all_ents if e.get("external_id") == "mal:manga:9200")
+
+                # 5. Episode Heatmap upsert MUST NEVER push to MAL!
+                patches_seen.clear()
+                st_ep, _, _ = self.req("PUT", f"/api/entries/{anime_ent['id']}/episodes/upsert", {
+                    "season": 1, "episode_number": 5, "watched": True, "rating": 9.5, "sync_progress": True
+                })
+                self.assertEqual(st_ep, 200)
+                time.sleep(0.15)
+                self.assertEqual(len(patches_seen), 0, "Episode Heatmap MUST NOT push to MAL!")
+
+                # 6. Direct Anime card edit auto-pushes to MAL immediately!
+                st_upd, _, _ = self.req("PATCH", f"/api/entries/{anime_ent['id']}", {"progress_current": 6})
+                self.assertEqual(st_upd, 200)
+                deadline = time.time() + 2.0
+                while len(patches_seen) < 1 and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(len(patches_seen), 1)
+                self.assertEqual(patches_seen[0][0], "/v2/anime/9100/my_list_status")
+                self.assertEqual(patches_seen[0][1]["num_watched_episodes"], "6")
+
+                # 7. Offline local Manga edit -> 1-click sync-all pushes modified Manga first, then pulls MAL updates!
+                patches_seen.clear()
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"two_way_push_on_edit": False}})
+                time.sleep(1.05)  # Ensure updated_at > last_sync (1s ISO granularity)
+                self.req("PATCH", f"/api/entries/{manga_ent['id']}", {"progress_current": 25})
+                mal_pull_state["anime_ep"] = 7
+
+                st_s2, _, sync2_raw = self.req("POST", "/api/sync/mal/sync-all", {"include_anime": True, "include_manga": True})
+                self.assertEqual(st_s2, 200)
+                sync2 = json.loads(sync2_raw)
+                self.assertEqual(sync2["pushed"], 1)
+                self.assertEqual(len(patches_seen), 1)
+                self.assertEqual(patches_seen[0][0], "/v2/manga/9200/my_list_status")
+                self.assertEqual(patches_seen[0][1]["num_chapters_read"], "25")
+
+                # 8. Custom Client ID override takes precedence over builtin, and clearing falls back cleanly to builtin
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"client_id": "CUSTOM_OVERRIDE_77"}})
+                _, _, cust_raw = self.req("GET", "/api/sync/mal/status")
+                self.assertEqual(json.loads(cust_raw)["api"]["client_source"], "custom")
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+                _, _, back_raw = self.req("GET", "/api/sync/mal/status")
+                self.assertEqual(json.loads(back_raw)["api"]["client_source"], "builtin")
+        finally:
+            mal_sync.stop_ephemeral_oauth_listener()
+            msrv.shutdown()
+            msrv.server_close()
+            self.assertFalse(mal_sync.is_ephemeral_oauth_listener_running())
 
 
 if __name__ == "__main__":

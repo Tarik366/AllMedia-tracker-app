@@ -17,6 +17,7 @@ let browserInfoCache = {
 };
 
 let malOauthPollTimer = null;
+let malDefaultRedirectCache = "http://127.0.0.1:47829/callback";
 
 function escOpt(str) {
   return String(str || "")
@@ -149,41 +150,71 @@ async function loadMalSyncStatus() {
     const badge = $("#malStatusBadge");
     const modeTag = $("#malApiModeTag");
     const pullHint = $("#malPullEngineHint");
+    const defaultRedirect = apiCfg.default_redirect_uri || "http://127.0.0.1:47829/callback";
+    malDefaultRedirectCache = defaultRedirect;
+    const sourceLabel = apiCfg.client_source === "builtin"
+      ? "Ortak Uygulama"
+      : (apiCfg.client_source === "custom" ? "Özel Client ID" : "");
 
     if (apiCfg.oauth_connected) {
       badge.textContent = `OAuth2 Bağlı${apiCfg.oauth_username ? ` (@${apiCfg.oauth_username})` : ""} · ${s.linked_count} kayıt`;
       if (modeTag) {
-        modeTag.textContent = `✅ Resmi API v2 + OAuth2 Aktif${apiCfg.oauth_username ? ` (@${apiCfg.oauth_username})` : ""}`;
+        modeTag.textContent = `✅ Bağlı${apiCfg.oauth_username ? ` (@${apiCfg.oauth_username})` : ""}${sourceLabel ? ` · ${sourceLabel}` : ""}`;
         modeTag.className = "mal-api-mode-tag is-active";
       }
       if (pullHint) pullHint.textContent = "(Resmi MAL API v2 · OAuth2 aktif)";
     } else if (apiCfg.has_client_id) {
-      badge.textContent = `API v2 Aktif · ${s.linked_count} kayıt${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`;
+      badge.textContent = `Tek Tık Bağlantı Hazır · ${s.linked_count} kayıt${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`;
       if (modeTag) {
-        modeTag.textContent = `✅ Resmi MAL API v2 Aktif (${apiCfg.client_id_preview})`;
+        modeTag.textContent = apiCfg.client_source === "builtin"
+          ? "✅ Tek Tık Bağlantı Hazır (Ortak Uygulama)"
+          : `✅ API v2 Hazır (${apiCfg.client_id_preview})`;
         modeTag.className = "mal-api-mode-tag is-active";
       }
-      if (pullHint) pullHint.textContent = "(Resmi MAL API v2 · Client ID aktif)";
+      if (pullHint) pullHint.textContent = "(Resmi MAL API v2 aktif)";
     } else {
       badge.textContent = s.linked_count > 0
         ? `${s.linked_count} MAL kaydı bağlı${s.last_sync ? ` · Son: ${s.last_sync.slice(0, 16)}` : ""}`
         : "API'siz / API v2 Hazır";
       if (modeTag) {
-        modeTag.textContent = "API Key girilmedi (API'siz mod aktif)";
+        modeTag.textContent = "Ortak Client ID bekleniyor (API'siz mod aktif)";
         modeTag.className = "mal-api-mode-tag";
       }
-      if (pullHint) pullHint.textContent = "(API'siz Public mod — Client ID girersen API v2'ye geçer)";
+      if (pullHint) pullHint.textContent = "(API'siz Public mod — Client ID eklenince API v2'ye geçer)";
+    }
+
+    const chip = $("#malConnectedAccountChip");
+    if (chip) {
+      if (apiCfg.oauth_connected) {
+        chip.textContent = `✅ @${apiCfg.oauth_username || "MyAnimeList"}${sourceLabel ? ` · ${sourceLabel}` : ""}`;
+        chip.style.display = "inline-flex";
+      } else {
+        chip.style.display = "none";
+      }
+    }
+
+    const setupHint = $("#malSetupHintBox");
+    if (setupHint) {
+      setupHint.style.display = (!apiCfg.has_client_id && !apiCfg.oauth_connected) ? "flex" : "none";
+    }
+    const advDetails = $("#malAdvancedDetails");
+    if (advDetails && !advDetails.dataset.userToggled) {
+      advDetails.open = !apiCfg.has_client_id && !apiCfg.oauth_connected;
     }
 
     if ($("#malApiClientId")) {
-      $("#malApiClientId").placeholder = apiCfg.has_client_id
-        ? `Kayıtlı Client ID: ${apiCfg.client_id_preview} (değiştirmek için yenisini yaz)`
-        : "MAL Client ID (API Key)...";
+      if (apiCfg.has_custom_client_id) {
+        $("#malApiClientId").placeholder = `Özel Client ID kayıtlı (${apiCfg.client_id_preview}) — değiştirmek için yenisini yaz`;
+      } else if (apiCfg.has_builtin_client_id) {
+        $("#malApiClientId").placeholder = "Ortak uygulama Client ID'si aktif (istersen kendi özel ID'ni yazabilirsin)";
+      } else {
+        $("#malApiClientId").placeholder = "MAL Client ID (App Type: other)...";
+      }
     }
     if ($("#malApiClientSecret")) {
       $("#malApiClientSecret").placeholder = apiCfg.has_client_secret
         ? "Client Secret kayıtlı (değiştirmek için yenisini yaz)"
-        : "Client Secret (Opsiyonel)...";
+        : "Client Secret (Opsiyonel — 'Other' app ise boş bırak)";
     }
     if ($("#malApiIncSynopsis")) $("#malApiIncSynopsis").checked = apiCfg.include_synopsis !== false;
     if ($("#malApiAutoStart")) $("#malApiAutoStart").checked = Boolean(apiCfg.auto_sync_on_start);
@@ -192,17 +223,26 @@ async function loadMalSyncStatus() {
       $("#malApiTwoWay").disabled = !apiCfg.oauth_connected;
     }
     if ($("#malRedirectUriInput")) {
-      const dynamicDefault = `${window.location.origin}/api/sync/mal/oauth/callback`;
-      $("#malRedirectUriInput").value = apiCfg.redirect_uri || dynamicDefault;
+      const effectiveUri = apiCfg.redirect_uri || defaultRedirect;
+      $("#malRedirectUriInput").value = effectiveUri;
+      if ($("#btnResetMalRedirect")) {
+        $("#btnResetMalRedirect").style.display = effectiveUri !== defaultRedirect ? "inline-flex" : "none";
+      }
+    }
+    if ($("#btnClearMalSecret")) {
+      $("#btnClearMalSecret").style.display = apiCfg.has_client_secret ? "inline-flex" : "none";
     }
     if ($("#btnClearMalApi")) {
-      $("#btnClearMalApi").style.display = (apiCfg.has_client_id || apiCfg.has_client_secret || apiCfg.oauth_connected) ? "inline-flex" : "none";
+      $("#btnClearMalApi").style.display = (apiCfg.has_custom_client_id || apiCfg.has_client_secret || apiCfg.oauth_connected) ? "inline-flex" : "none";
     }
     if ($("#btnMalOpenLogin")) {
       $("#btnMalOpenLogin").style.display = apiCfg.oauth_connected ? "none" : "inline-flex";
     }
     if ($("#btnMalOauthConnect")) {
       $("#btnMalOauthConnect").style.display = apiCfg.oauth_connected ? "none" : "inline-flex";
+    }
+    if ($("#btnMalSyncAll")) {
+      $("#btnMalSyncAll").style.display = apiCfg.oauth_connected ? "inline-flex" : "none";
     }
     if ($("#btnMalPushAll")) {
       $("#btnMalPushAll").style.display = apiCfg.oauth_connected ? "inline-flex" : "none";
@@ -225,11 +265,14 @@ async function loadMalSyncStatus() {
 }
 
 async function saveMalApiSettings(silent = false) {
+  const rawRedirect = ($("#malRedirectUriInput")?.value || "").trim();
+  // Varsayılan sabit OAuth portu (127.0.0.1:47829/callback) ile aynıysa boş kaydet ki sistem varsayılanı korunsun
+  const persistedRedirect = rawRedirect === malDefaultRedirectCache ? "" : rawRedirect;
   const payload = {
     include_synopsis: $("#malApiIncSynopsis")?.checked !== false,
     auto_sync_on_start: Boolean($("#malApiAutoStart")?.checked),
     two_way_push_on_edit: Boolean($("#malApiTwoWay")?.checked),
-    redirect_uri: ($("#malRedirectUriInput")?.value || "").trim(),
+    redirect_uri: persistedRedirect,
   };
   const cid = ($("#malApiClientId")?.value || "").trim();
   const csec = ($("#malApiClientSecret")?.value || "").trim();
@@ -249,6 +292,45 @@ async function saveMalApiSettings(silent = false) {
   } catch (err) {
     toast(err.message, "error");
     return false;
+  }
+}
+
+async function clearMalClientSecretOnly() {
+  try {
+    await api("/api/settings/mal-api", {
+      method: "PUT",
+      body: JSON.stringify({ settings: { clear_client_secret: true } }),
+    });
+    if ($("#malApiClientSecret")) $("#malApiClientSecret").value = "";
+    await loadMalSyncStatus();
+    toast("Client Secret temizlendi ('Other' MAL uygulaması hazır) ✓", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function exportMalXml(mediaType) {
+  const kind = mediaType === "manga" ? "Manga" : "Anime";
+  try {
+    const res = await api(`/api/sync/mal/export-xml?type=${encodeURIComponent(mediaType)}&format=json`);
+    const blob = new Blob([res.xml], { type: "application/xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename || `mal_${mediaType}.xml`;
+    a.click();
+    URL.revokeObjectURL(url);
+    const skipNote = res.skipped_unlinked > 0
+      ? ` (${res.skipped_unlinked} kayıt MAL ID'siz olduğu için atlandı)`
+      : "";
+    showMalResult(
+      `✅ ${res.exported_count} MAL ${kind} kaydı "${res.filename}" olarak indirildi${skipNote}! Bu dosyayı OAuth2 gerekmeden doğrudan myanimelist.net/import.php sayfasına yükleyebilirsin.`,
+      false
+    );
+    toast(`${res.exported_count} ${kind} MAL XML olarak indirildi ⬇️`, "success");
+  } catch (err) {
+    showMalResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
   }
 }
 
@@ -416,11 +498,12 @@ async function runMalOauthDiagnostics() {
 }
 
 async function startMalOauthFlow(browserMode = "default") {
-  // Always save typed Client ID / Secret / Redirect URI before starting OAuth2
+  // Always save typed Client ID / Secret / custom Redirect URI before starting OAuth2
   const cid = ($("#malApiClientId")?.value || "").trim();
   const csec = ($("#malApiClientSecret")?.value || "").trim();
-  const ruri = ($("#malRedirectUriInput")?.value || "").trim();
-  if (cid || csec || ruri) {
+  const rawRuri = ($("#malRedirectUriInput")?.value || "").trim();
+  const customRuri = rawRuri && rawRuri !== malDefaultRedirectCache ? rawRuri : "";
+  if (cid || csec || customRuri) {
     await saveMalApiSettings(true);
   }
   if (!browserInfoCache.installed_browsers.length) {
@@ -429,7 +512,7 @@ async function startMalOauthFlow(browserMode = "default") {
   try {
     const res = await api("/api/sync/mal/oauth/start", {
       method: "POST",
-      body: JSON.stringify({ open_browser: true, redirect_uri: ruri, browser_mode: browserMode }),
+      body: JSON.stringify({ open_browser: true, redirect_uri: customRuri, browser_mode: browserMode }),
     });
     const openedLabel = res.opened_with?.label || "Sistem Varsayılan Tarayıcısı";
     const installed = browserInfoCache.installed_browsers || [];
@@ -551,6 +634,41 @@ async function disconnectMalOauth() {
   }
 }
 
+async function handleMalSyncAll() {
+  const btn = $("#btnMalSyncAll");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ MAL ile eşitleniyor...";
+  }
+  try {
+    const res = await api("/api/sync/mal/sync-all", {
+      method: "POST",
+      body: JSON.stringify({
+        include_anime: true,
+        include_manga: true,
+        mode: "smart",
+      }),
+    });
+    await actions.loadEntries();
+    await loadMalSyncStatus();
+    const parts = [];
+    if (res.pushed > 0) parts.push(`⬆️ ${res.pushed} yerel değişiklik MAL'a gönderildi`);
+    parts.push(`📥 ${res.added || 0} yeni · 🔄 ${res.updated || 0} güncellendi`);
+    const hasWarn = (res.push_failed > 0) || (Array.isArray(res.warnings) && res.warnings.length > 0);
+    const extraWarn = res.push_failed > 0 ? ` (${res.push_failed} gönderim hatası)` : "";
+    showMalResult(`✅ MAL eşitleme tamamlandı (@${res.username || "bağlı"}): ${parts.join(" · ")}${extraWarn}.`, hasWarn);
+    toast("MAL ile eşitleme tamamlandı ✓", hasWarn ? "info" : "success");
+  } catch (err) {
+    showMalResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🔄 MAL ile Eşitle";
+    }
+  }
+}
+
 async function handleMalPushAll() {
   const btn = $("#btnMalPushAll");
   btn.disabled = true;
@@ -569,7 +687,7 @@ async function handleMalPushAll() {
     toast(err.message, "error");
   } finally {
     btn.disabled = false;
-    btn.textContent = "⬆️ Değişiklikleri MAL'a Gönder";
+    btn.textContent = "⬆️ Tümünü MAL'a Gönder";
   }
 }
 
@@ -579,18 +697,24 @@ async function runMalAutoSyncIfEnabled() {
     const apiCfg = s?.api || {};
     if (!apiCfg.auto_sync_on_start) return;
     if (!apiCfg.oauth_connected && (!apiCfg.has_client_id || !s.username)) return;
-    const res = await api("/api/sync/mal/username", {
-      method: "POST",
-      body: JSON.stringify({
-        username: s.username || "",
-        include_anime: true,
-        include_manga: true,
-        mode: "smart",
-      }),
-    });
+    const res = apiCfg.oauth_connected
+      ? await api("/api/sync/mal/sync-all", {
+          method: "POST",
+          body: JSON.stringify({ include_anime: true, include_manga: true, mode: "smart" }),
+        })
+      : await api("/api/sync/mal/username", {
+          method: "POST",
+          body: JSON.stringify({
+            username: s.username || "",
+            include_anime: true,
+            include_manga: true,
+            mode: "smart",
+          }),
+        });
     await actions.loadEntries();
-    if (res.added > 0 || res.updated > 0) {
-      toast(`🌸 MAL otomatik senkronize edildi (${res.added} yeni, ${res.updated} güncel)`, "info");
+    if ((res.added || 0) > 0 || (res.updated || 0) > 0 || (res.pushed || 0) > 0) {
+      const pushTxt = res.pushed > 0 ? `, ${res.pushed} gönderildi` : "";
+      toast(`🌸 MAL otomatik eşitlendi (${res.added || 0} yeni, ${res.updated || 0} güncel${pushTxt})`, "info");
     }
   } catch {
     // silent background auto-sync
@@ -909,15 +1033,34 @@ async function shutdownServer() {
 export function bindSettingsEvents() {
   $("#btnSaveMalApi")?.addEventListener("click", () => saveMalApiSettings(false));
   $("#btnTestMalApi")?.addEventListener("click", testMalApiConnection);
+  $("#btnClearMalSecret")?.addEventListener("click", clearMalClientSecretOnly);
   $("#btnClearMalApi")?.addEventListener("click", clearMalApiCredentials);
-  $("#btnOpenMalApiConsole")?.addEventListener("click", async () => {
+  const openMalApiConsole = async (ev) => {
+    if (ev) ev.preventDefault();
     const url = "https://myanimelist.net/apiconfig";
     try {
       await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
     } catch {
       window.open(url, "_blank", "noopener,noreferrer");
     }
+  };
+  $("#btnOpenMalApiConsole")?.addEventListener("click", openMalApiConsole);
+  $("#linkOpenMalApiConsoleHint")?.addEventListener("click", openMalApiConsole);
+  $("#btnCopyMalFixedRedirectHint")?.addEventListener("click", async () => {
+    const uri = malDefaultRedirectCache || "http://127.0.0.1:47829/callback";
+    try {
+      await navigator.clipboard.writeText(uri);
+      toast(`Kopyalandı: ${uri} 📋`, "success");
+    } catch {
+      toast(uri, "info");
+    }
   });
+  $("#malAdvancedDetails")?.addEventListener("toggle", (ev) => {
+    ev.currentTarget.dataset.userToggled = "1";
+  });
+  $("#malApiTwoWay")?.addEventListener("change", () => saveMalApiSettings(true));
+  $("#malApiIncSynopsis")?.addEventListener("change", () => saveMalApiSettings(true));
+  $("#malApiAutoStart")?.addEventListener("change", () => saveMalApiSettings(true));
   $("#btnCopyMalRedirect")?.addEventListener("click", async () => {
     const uri = ($("#malRedirectUriInput")?.value || "").trim();
     try {
@@ -927,8 +1070,14 @@ export function bindSettingsEvents() {
       toast(uri, "info");
     }
   });
+  $("#btnResetMalRedirect")?.addEventListener("click", async () => {
+    if ($("#malRedirectUriInput")) $("#malRedirectUriInput").value = malDefaultRedirectCache;
+    await saveMalApiSettings(true);
+    toast("Sabit OAuth portuna (127.0.0.1:47829/callback) sıfırlandı 🔄", "success");
+  });
   $("#btnMalOpenLogin")?.addEventListener("click", openMalLoginStep1);
   $("#btnMalOauthConnect")?.addEventListener("click", () => startMalOauthFlow("default"));
+  $("#btnMalSyncAll")?.addEventListener("click", handleMalSyncAll);
   $("#btnMalDiagnose")?.addEventListener("click", runMalOauthDiagnostics);
   $("#btnMalOauthDisconnect")?.addEventListener("click", disconnectMalOauth);
   $("#btnMalPushAll")?.addEventListener("click", handleMalPushAll);
@@ -939,6 +1088,16 @@ export function bindSettingsEvents() {
   });
   $("#btnOpenMalExportPage").addEventListener("click", async () => {
     const url = "https://myanimelist.net/panel.php?go=export";
+    try {
+      await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  });
+  $("#btnMalExportXmlAnime")?.addEventListener("click", () => exportMalXml("anime"));
+  $("#btnMalExportXmlManga")?.addEventListener("click", () => exportMalXml("manga"));
+  $("#btnOpenMalImportPage")?.addEventListener("click", async () => {
+    const url = "https://myanimelist.net/import.php";
     try {
       await api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) });
     } catch {

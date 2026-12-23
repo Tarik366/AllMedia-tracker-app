@@ -123,6 +123,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def _shutdown_server(self) -> None:
         time.sleep(0.25)
+        try:
+            mal_sync.stop_ephemeral_oauth_listener()
+        except Exception:
+            pass
         httpd = SERVER_REF.get("httpd")
         if httpd:
             httpd.shutdown()
@@ -169,6 +173,23 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json(mal_sync.get_mal_status(server_port=self._server_port()))
             elif path == "/api/sync/mal/oauth/diagnostics":
                 self.send_json(mal_sync.get_mal_oauth_diagnostics(server_port=self._server_port()))
+            elif path == "/api/sync/mal/export-xml":
+                mtype = (qs.get("type", ["anime"])[0] or "anime").strip().lower()
+                as_json = (qs.get("format", [""])[0] or "").strip().lower() == "json"
+                res = mal_sync.build_mal_export_xml(media_type=mtype)
+                if as_json:
+                    self.send_json(res)
+                else:
+                    self.send_bytes(
+                        res["xml"].encode("utf-8"),
+                        "application/xml; charset=utf-8",
+                        status=200,
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="{res["filename"]}"',
+                            "X-Exported-Count": str(res["exported_count"]),
+                            "X-Skipped-Unlinked": str(res["skipped_unlinked"]),
+                        },
+                    )
             elif path == "/api/sync/mal/oauth/callback":
                 self.handle_mal_oauth_callback(qs)
             elif path == "/api/gifs":
@@ -275,6 +296,23 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, **search.fill_missing_release_dates(limit=limit)})
             elif path == "/api/sync/mal/username":
                 self.handle_mal_sync_username(self.read_json_body())
+            elif path == "/api/sync/mal/sync-all":
+                body = self.read_json_body()
+                include_anime = body.get("include_anime", True) is not False
+                include_manga = body.get("include_manga", True) is not False
+                mode = str(body.get("mode") or "smart").strip()
+                try:
+                    push_lim = int(body.get("push_limit", 50))
+                except (TypeError, ValueError):
+                    push_lim = 50
+                self.send_json(
+                    mal_sync.sync_mal_bidirectional(
+                        include_anime=include_anime,
+                        include_manga=include_manga,
+                        mode=mode,
+                        push_limit=push_lim,
+                    )
+                )
             elif path == "/api/sync/mal/test":
                 body = self.read_json_body()
                 self.send_json(mal_sync.test_mal_api_connection(client_id_override=str(body.get("client_id") or "")))
@@ -1159,41 +1197,10 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_json(res)
 
     def handle_mal_oauth_callback(self, qs: dict[str, list[str]]) -> None:
-        code = (qs.get("code", [""])[0] or "").strip()
-        state = (qs.get("state", [""])[0] or "").strip()
-        err = (qs.get("error", [""])[0] or "").strip()
-        err_desc = (qs.get("error_description", [""])[0] or qs.get("message", [""])[0] or qs.get("hint", [""])[0] or "").strip()
-        if err:
-            diag_entry = mal_sync.record_mal_oauth_callback_error(state, err, err_desc)
-            diag_msg = diag_entry.get("diagnosis_tr") or err
-            html_page = (
-                "<!doctype html><html lang='tr'><meta charset='utf-8'>"
-                "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:20px;text-align:center'>"
-                f"<h2>⚠️ MyAnimeList bağlantısı tamamlanamadı ({err})</h2><p style='max-width:560px'>{diag_msg}</p>"
-                "<p style='color:#94a3b8'>Bu sekmeyi kapatıp Medya Günlüğü uygulamasına dönebilirsin.</p></body></html>"
-            )
-            self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=400)
-            return
-        try:
-            res = mal_sync.complete_mal_oauth_callback(code, state)
-            uname = res.get("username") or "MyAnimeList"
-            html_page = (
-                "<!doctype html><html lang='tr'><meta charset='utf-8'>"
-                "<body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px'>"
-                "<div style='font-size:44px'>✅</div>"
-                f"<h2 style='margin:0;color:#4ade80'>{uname} hesabı bağlandı!</h2>"
-                "<p style='color:#94a3b8'>Artık Medya Günlüğü üzerinden Resmi MAL API v2 ve 2 yönlü senkronizasyonu kullanabilirsin. Bu sekmeyi kapatabilirsin.</p>"
-                "</body></html>"
-            )
-            self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=200)
-        except Exception as exc:
-            html_page = (
-                "<!doctype html><html lang='tr'><meta charset='utf-8'>"
-                "<body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px'>"
-                f"<h2>⚠️ Bağlantı tamamlanamadı</h2><p>{exc}</p>"
-                "<p style='color:#94a3b8'>Bu sekmeyi kapatıp tekrar deneyebilirsin.</p></body></html>"
-            )
-            self.send_bytes(html_page.encode("utf-8"), "text/html; charset=utf-8", status=400)
+        status, html_bytes = mal_sync.render_mal_oauth_callback_http_response(qs)
+        if status == 200:
+            mal_sync._schedule_ephemeral_listener_shutdown(0.2)
+        self.send_bytes(html_bytes, "text/html; charset=utf-8", status=status)
 
     def handle_mal_sync_xml(self, body: dict[str, Any]) -> None:
         b64 = str(body.get("content_base64") or "").strip()
