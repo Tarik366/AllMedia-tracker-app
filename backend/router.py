@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,14 @@ from .services import backup, calendar, episodes, mal_sync, search
 SERVER_REF: dict[str, Any] = {"httpd": None}
 
 
+class AppHTTPServer(ThreadingHTTPServer):
+    """Yüksek eşzamanlı görsel yüklemelerinde bağlantı düşmesini önleyen geniş kuyruklu HTTP sunucusu."""
+
+    request_queue_size = 128
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class AppHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -32,25 +40,55 @@ class AppHandler(BaseHTTPRequestHandler):
         if os.environ.get("MEDYA_DEBUG"):
             super().log_message(format, *args)
 
+    def handle_one_request(self) -> None:
+        self._headers_sent = False
+        super().handle_one_request()
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._headers_sent = True
+        super().send_response(code, message)
+
+    def _safe_send_error_json(self, data: Any, status: int) -> None:
+        if getattr(self, "_headers_sent", False):
+            self.close_connection = True
+            return
+        self.send_json(data, status=status)
+
     def send_json(self, data: Any, status: int = 200) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def send_bytes(self, data: bytes, content_type: str, status: int = 200, cache_max_age: int = 0) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        if cache_max_age > 0:
-            self.send_header("Cache-Control", f"public, max-age={cache_max_age}")
-        else:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
+    def send_bytes(
+        self,
+        data: bytes,
+        content_type: str,
+        status: int = 200,
+        cache_max_age: int = 0,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            if cache_max_age > 0:
+                self.send_header("Cache-Control", f"public, max-age={cache_max_age}")
+            else:
+                self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0") or "0")
@@ -96,6 +134,7 @@ class AppHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         try:
+            self._headers_sent = False
             if path == "/api/health":
                 self.send_json({"ok": True, "app": config.APP_NAME, "db": str(config.DB_PATH)})
             elif path == "/api/entries":
@@ -156,11 +195,13 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 self.handle_static(path)
         except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
+            self._safe_send_error_json({"error": str(exc)}, status=400)
         except FileNotFoundError:
-            self.send_json({"error": "Bulunamadı."}, status=404)
+            self._safe_send_error_json({"error": "Bulunamadı."}, status=404)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
         except Exception as exc:
-            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+            self._safe_send_error_json({"error": f"Sunucu hatası: {exc}"}, status=500)
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
@@ -330,11 +371,13 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
         except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
+            self._safe_send_error_json({"error": str(exc)}, status=400)
         except FileNotFoundError:
-            self.send_json({"error": "Bulunamadı."}, status=404)
+            self._safe_send_error_json({"error": "Bulunamadı."}, status=404)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
         except Exception as exc:
-            self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
+            self._safe_send_error_json({"error": f"Sunucu hatası: {exc}"}, status=500)
 
     def do_PUT(self) -> None:
         path = urllib.parse.urlparse(self.path).path
@@ -1279,12 +1322,18 @@ class AppHandler(BaseHTTPRequestHandler):
         if not target_url:
             raise ValueError("URL gerekli.")
         try:
-            raw, ctype = media_utils.fetch_url_bytes(target_url, timeout=8.0)
-            if not ctype.lower().startswith("image/"):
-                ctype = "image/jpeg"
-            self.send_bytes(raw, ctype, status=200, cache_max_age=86400)
+            raw, ctype, local_url = media_utils.fetch_or_cache_proxy_image(target_url)
+            self.send_bytes(
+                raw,
+                ctype,
+                status=200,
+                cache_max_age=604800,
+                extra_headers={"X-Local-Cover": local_url},
+            )
+        except ValueError as exc:
+            self._safe_send_error_json({"error": str(exc)}, status=400)
         except Exception as exc:
-            self.send_json({"error": f"Görsel alınamadı: {exc}"}, status=502)
+            self._safe_send_error_json({"error": f"Görsel alınamadı: {exc}"}, status=502)
 
     def handle_online_search(self, category: str, query: str) -> None:
         if category not in config.VALID_CATEGORIES:

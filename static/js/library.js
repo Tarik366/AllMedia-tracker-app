@@ -4,7 +4,7 @@
 
 import {
   CATEGORIES, getPriorityMeta, state, $, $$, esc, todayStr, formatDateTR, formatFlexibleReleaseTR, calcDaysBetween,
-  entryYear, formatNumber, getStatusLabel, resolveCoverSrc, renderPosterHtml,
+  entryYear, formatNumber, getStatusLabel, resolveCoverSrc, renderPosterHtml, healEntryCoverInDom,
   formatReleaseBadgeHtml, appendReleaseDateNote, toast, api, actions,
 } from "./core.js";
 import { renderModalSearchStrip } from "./search_engines.js";
@@ -100,7 +100,7 @@ function renderLibrary() {
           </tr>
         </thead>
         <tbody>
-          ${items.map((e) => {
+          ${items.map((e, idx) => {
             const cat = CATEGORIES[e.category];
             const prog = e.progress_total > 0
               ? `${formatNumber(e.progress_current)} / ${formatNumber(e.progress_total)} ${esc(e.progress_unit)}`
@@ -110,7 +110,7 @@ function renderLibrary() {
               <tr data-open-id="${e.id}">
                 <td>
                   <div class="tbl-title-cell">
-                    <div class="tbl-thumb">${renderPosterHtml(e, true)}</div>
+                    <div class="tbl-thumb">${renderPosterHtml(e, true, idx < 20)}</div>
                     <div>
                       <div style="font-weight:700">${e.favorite ? "★ " : ""}${esc(e.title)}</div>
                       ${e.platform_meta ? `<div style="font-size:11.5px;color:var(--text-dim)">${esc(e.platform_meta)}</div>` : ""}
@@ -143,7 +143,7 @@ function renderLibrary() {
 
   // Poster Grid Mode
   container.className = "media-grid";
-  container.innerHTML = items.map((e) => {
+  container.innerHTML = items.map((e, idx) => {
     const cat = CATEGORIES[e.category];
     const pct = e.progress_total > 0 ? Math.min(100, Math.round((e.progress_current / e.progress_total) * 100)) : 0;
     const dateStr = e.start_date && e.end_date
@@ -164,7 +164,7 @@ function renderLibrary() {
     return `
       <article class="media-card ${isHighPlanned ? "is-high-hype" : ""}" style="--card-accent:${cat.color}" data-open-id="${e.id}">
         <div class="card-poster">
-          ${renderPosterHtml(e)}
+          ${renderPosterHtml(e, false, idx < 16)}
           <div class="poster-badges-top">
             <span class="cat-tag">${cat.icon} ${cat.singular}</span>
             ${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : ""}
@@ -396,14 +396,41 @@ function updateCoverPreview(url) {
   const img = $("#coverPreviewImg");
   const ph = $("#coverPlaceholder");
   if (url) {
-    img.src = resolveCoverSrc(url);
-    img.style.display = "block";
-    ph.style.display = "none";
+    const editingIdSnapshot = state.editingId;
+    img.dataset.errStep = "0";
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => {
+      img.style.display = "block";
+      ph.style.display = "none";
+      if (editingIdSnapshot && state.editingId === editingIdSnapshot) {
+        healEntryCoverInDom(editingIdSnapshot, url, img.currentSrc || img.src);
+      }
+    };
     img.onerror = () => {
+      const step = Number(img.dataset.errStep || "0");
+      if (step === 0) {
+        img.dataset.errStep = "1";
+        const base = resolveCoverSrc(url);
+        const sep = base.includes("?") ? "&" : "?";
+        setTimeout(() => {
+          if (state.editingId === editingIdSnapshot) img.src = `${base}${sep}_r=1`;
+        }, 500);
+        return;
+      }
+      if (step === 1 && /^https?:\/\//i.test(url)) {
+        img.dataset.errStep = "2";
+        img.src = url;
+        return;
+      }
       img.style.display = "none";
       ph.style.display = "flex";
     };
+    img.src = resolveCoverSrc(url);
+    img.style.display = "block";
+    ph.style.display = "none";
   } else {
+    img.onload = null;
+    img.onerror = null;
     img.src = "";
     img.style.display = "none";
     ph.style.display = "flex";

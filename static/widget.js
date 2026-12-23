@@ -121,6 +121,52 @@
     return `/api/image-proxy?url=${encodeURIComponent(url)}`;
   }
 
+  window.__wPosterLoad = (img) => {
+    if (!img) return;
+    img.style.display = "";
+    img.style.opacity = "";
+    img.style.position = "";
+    const fb = img.nextElementSibling;
+    if (fb && fb.classList.contains("w-gen-poster")) fb.style.display = "none";
+  };
+
+  window.__wPosterErr = (img) => {
+    if (!img) return;
+    const step = Number(img.dataset.errStep || "0");
+    const raw = img.dataset.rawCover || "";
+    const fb = img.nextElementSibling && img.nextElementSibling.classList.contains("w-gen-poster")
+      ? img.nextElementSibling
+      : null;
+    if (step === 0 && raw) {
+      img.dataset.errStep = "1";
+      img.loading = "eager";
+      if (fb) {
+        img.style.opacity = "0";
+        img.style.position = "absolute";
+        fb.style.display = "flex";
+      }
+      setTimeout(() => {
+        if (!img.isConnected) return;
+        const base = resolveCover(raw);
+        const sep = base.includes("?") ? "&" : "?";
+        img.src = `${base}${sep}_r=1`;
+      }, 500 + Math.floor(Math.random() * 700));
+      return;
+    }
+    if (step === 1 && /^https?:\/\//i.test(raw)) {
+      img.dataset.errStep = "2";
+      img.loading = "eager";
+      img.referrerPolicy = "no-referrer";
+      img.src = raw;
+      return;
+    }
+    img.dataset.errStep = "3";
+    img.style.opacity = "";
+    img.style.position = "";
+    img.style.display = "none";
+    if (fb) fb.style.display = "flex";
+  };
+
   function buildSearchUrl(template, query) {
     const enc = encodeURIComponent(String(query || "").trim());
     return /%s/i.test(template) ? template.replace(/%s/gi, enc) : template + enc;
@@ -290,7 +336,7 @@
     }
     return `<div class="w-poster">
       ${finalCover
-        ? `<img src="${esc(resolveCover(finalCover))}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+        ? `<img src="${esc(resolveCover(finalCover))}" data-raw-cover="${esc(finalCover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="window.__wPosterLoad&&window.__wPosterLoad(this)" onerror="window.__wPosterErr&&window.__wPosterErr(this)" />
            <div class="w-gen-poster" style="display:none;background:linear-gradient(135deg,${cat.grad[0]},${cat.grad[1]})">${cat.icon}</div>`
         : `<div class="w-gen-poster" style="background:linear-gradient(135deg,${cat.grad[0]},${cat.grad[1]})">${cat.icon}</div>`}
     </div>`;

@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 from backend import config, db, media_utils
-from backend.router import AppHandler
+from backend.router import AppHTTPServer, AppHandler
 
 
 def make_png(w: int, h: int) -> bytes:
@@ -49,7 +49,7 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         config.DB_PATH = config.DATA_DIR / "media_tracker.db"
         db.init_db()
 
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), AppHandler)
+        cls.httpd = AppHTTPServer(("127.0.0.1", 0), AppHandler)
         cls.port = cls.httpd.server_address[1]
         cls.base = f"http://127.0.0.1:{cls.port}"
         cls._srv_thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
@@ -1346,6 +1346,134 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         finally:
             msrv.shutdown()
             msrv.server_close()
+
+    def test_20_disappearing_covers_burst_proxy_cache_and_self_healing(self) -> None:
+        import time
+        import urllib.parse
+        from concurrent.futures import ThreadPoolExecutor
+
+        # Ensuremake_jpeg is >= 32 bytes so proxy content validation accepts it
+        valid_jpg = make_jpeg(420, 600) + (b"\x00" * 64)
+        cdn_lock = threading.Lock()
+        cdn_metrics = {"active": 0, "peak": 0, "hits": 0, "flaky_seen": 0}
+
+        class StrictThrottledCdnHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                with cdn_lock:
+                    cdn_metrics["active"] += 1
+                    cdn_metrics["hits"] += 1
+                    if cdn_metrics["active"] > cdn_metrics["peak"]:
+                        cdn_metrics["peak"] = cdn_metrics["active"]
+                    cur_active = cdn_metrics["active"]
+
+                try:
+                    # Simulate real CDN burst protection: >4 concurrent connections from 1 IP -> 429!
+                    if cur_active > 4:
+                        self.send_response(429)
+                        self.end_headers()
+                        self.wfile.write(b"Too Many Requests")
+                        return
+
+                    # Simulate expired MAL load.json signed thumbnail -> 403
+                    if self.path.startswith("/r/96x136/images/manga/"):
+                        self.send_response(403)
+                        self.end_headers()
+                        return
+
+                    # Simulate transient 503 on first try of /images/manga/flaky.jpg
+                    if self.path == "/images/manga/flaky.jpg":
+                        with cdn_lock:
+                            cdn_metrics["flaky_seen"] += 1
+                            first_try = cdn_metrics["flaky_seen"] == 1
+                        if first_try:
+                            self.send_response(503)
+                            self.end_headers()
+                            return
+
+                    time.sleep(0.03)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(valid_jpg)))
+                    self.end_headers()
+                    self.wfile.write(valid_jpg)
+                finally:
+                    with cdn_lock:
+                        cdn_metrics["active"] -= 1
+
+        cdn_srv = AppHTTPServer(("127.0.0.1", 0), StrictThrottledCdnHandler)
+        cdn_port = cdn_srv.server_address[1]
+        threading.Thread(target=cdn_srv.serve_forever, daemon=True).start()
+        try:
+            self.assertEqual(AppHTTPServer.request_queue_size, 128)
+
+            # 1. Verify MAL signed thumbnail URL cleaner
+            cleaned = media_utils.clean_mal_cdn_fallback_url(
+                "https://cdn.myanimelist.net/r/96x136/images/manga/2/283712.jpg?s=expired123"
+            )
+            self.assertEqual(cleaned, "https://cdn.myanimelist.net/images/manga/2/283712.jpg")
+
+            # 2. Create 12 manga entries with remote URLs (including flaky cover)
+            entry_ids: list[int] = []
+            remote_urls: list[str] = []
+            for idx in range(12):
+                slug = "flaky.jpg" if idx == 0 else f"cover_{idx}.jpg"
+                r_url = f"http://127.0.0.1:{cdn_port}/images/manga/{slug}"
+                remote_urls.append(r_url)
+                st, _, raw = self.req("POST", "/api/entries", {
+                    "title": f"Burst Manga #{idx}",
+                    "category": "manga",
+                    "status": "in_progress",
+                    "cover_url": r_url,
+                })
+                self.assertEqual(st, 201)
+                entry_ids.append(json.loads(raw)["entry"]["id"])
+
+            # 3. Fire 28 concurrent /api/image-proxy requests at the exact same instant (duplicates + 12 distinct)
+            burst_targets = remote_urls + remote_urls + remote_urls[:4]
+
+            def fetch_proxy(u: str):
+                qs = urllib.parse.urlencode({"url": u})
+                st_code, ctype, body = self.req("GET", f"/api/image-proxy?{qs}")
+                return st_code, ctype, len(body)
+
+            with ThreadPoolExecutor(max_workers=28) as pool:
+                results = list(pool.map(fetch_proxy, burst_targets))
+
+            # Every single one of the 28 concurrent requests must succeed with 200 image/jpeg!
+            for st_code, ctype, blen in results:
+                self.assertEqual(st_code, 200)
+                self.assertEqual(ctype, "image/jpeg")
+                self.assertEqual(blen, len(valid_jpg))
+
+            # Outbound semaphore kept peak concurrent connections <= 4, and singleflight prevented duplicate fetches!
+            self.assertLessEqual(cdn_metrics["peak"], 4)
+            hits_after_first_wave = cdn_metrics["hits"]
+            # 12 unique URLs + 1 retry for flaky.jpg = 13 total CDN hits (not 28!)
+            self.assertEqual(hits_after_first_wave, 13)
+
+            # 4. Second wave hits disk cache directly -> 0 additional remote CDN hits!
+            for u in remote_urls[:5]:
+                st_code, _, blen = fetch_proxy(u)
+                self.assertEqual(st_code, 200)
+                self.assertEqual(blen, len(valid_jpg))
+            self.assertEqual(cdn_metrics["hits"], hits_after_first_wave)
+
+            # 5. All 12 entries in SQLite self-healed automatically from http://... to /api/covers/cover_u_...jpg!
+            for eid in entry_ids:
+                st, _, raw = self.req("GET", f"/api/entries/{eid}")
+                self.assertEqual(st, 200)
+                healed_url = json.loads(raw)["entry"]["cover_url"]
+                self.assertTrue(healed_url.startswith("/api/covers/cover_u_"), f"Entry {eid} not self-healed: {healed_url}")
+                # And serving the healed local file returns 200 directly!
+                st_loc, _, loc_bytes = self.req("GET", healed_url)
+                self.assertEqual(st_loc, 200)
+                self.assertEqual(len(loc_bytes), len(valid_jpg))
+        finally:
+            cdn_srv.shutdown()
+            cdn_srv.server_close()
 
 
 if __name__ == "__main__":

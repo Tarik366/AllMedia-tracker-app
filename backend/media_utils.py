@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import struct
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -14,14 +18,29 @@ from typing import Any
 
 from . import config, db
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MedyaGunlugu/2.0"
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 MedyaGunlugu/2.0"
+)
+
+_PROXY_SYNC_LOCK = threading.Lock()
+_INFLIGHT_URL_LOCKS: dict[str, threading.Lock] = {}
+_HOST_SEMAPHORES: dict[str, threading.BoundedSemaphore] = {}
+_HEALED_COVER_URLS: set[tuple[str, str]] = set()
+_MAX_CONCURRENT_PER_HOST = 4
 
 
 def fetch_url_bytes(url: str, timeout: float = 8.0) -> tuple[bytes, str]:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError("Sadece http/https URL desteklenir.")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         ctype = resp.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
         data = resp.read(12 * 1024 * 1024)
@@ -219,6 +238,188 @@ def cache_remote_cover_detailed(
 def cache_remote_cover(url: str) -> str:
     info = fetch_cover_candidate(url, timeout=8.0)
     return save_cover_bytes(info["raw"], info["ext"])
+
+
+def _get_inflight_url_lock(url_hash: str) -> threading.Lock:
+    with _PROXY_SYNC_LOCK:
+        if len(_INFLIGHT_URL_LOCKS) > 512:
+            # Prune unlocked entries periodically
+            stale = [k for k, lk in _INFLIGHT_URL_LOCKS.items() if not lk.locked()]
+            for k in stale[:256]:
+                _INFLIGHT_URL_LOCKS.pop(k, None)
+        lk = _INFLIGHT_URL_LOCKS.get(url_hash)
+        if lk is None:
+            lk = threading.Lock()
+            _INFLIGHT_URL_LOCKS[url_hash] = lk
+        return lk
+
+
+def _get_host_semaphore(host: str) -> threading.BoundedSemaphore:
+    key = (host or "default").lower()
+    with _PROXY_SYNC_LOCK:
+        sem = _HOST_SEMAPHORES.get(key)
+        if sem is None:
+            sem = threading.BoundedSemaphore(_MAX_CONCURRENT_PER_HOST)
+            _HOST_SEMAPHORES[key] = sem
+        return sem
+
+
+def _find_cached_proxy_cover(url_hash: str) -> tuple[bytes, str, str] | None:
+    for ext, mime in (
+        (".jpg", "image/jpeg"),
+        (".png", "image/png"),
+        (".webp", "image/webp"),
+        (".gif", "image/gif"),
+    ):
+        fname = f"cover_u_{url_hash}{ext}"
+        target = config.COVERS_DIR / fname
+        if target.is_file():
+            try:
+                raw = target.read_bytes()
+                if raw:
+                    return raw, mime, f"/api/covers/{fname}"
+            except OSError:
+                continue
+    return None
+
+
+def clean_mal_cdn_fallback_url(url: str) -> str:
+    """
+    MAL load.json imzalı küçük önizleme URL'lerini (/r/96x136/images/...?s=...)
+    imza süresi dolduğunda veya hata verdiğinde ham tam boy CDN URL'sine çevirir.
+    """
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if "myanimelist.net" not in host:
+        return ""
+    new_path = re.sub(r"^/r/\d+x\d+(?=/images/)", "", parsed.path)
+    if new_path == parsed.path and not parsed.query:
+        return ""
+    return urllib.parse.urlunparse((parsed.scheme, parsed.netloc, new_path, "", "", ""))
+
+
+def _heal_remote_cover_in_db(remote_url: str, local_cover_url: str) -> None:
+    """Harici kapak yerelde önbelleğe alındığında veritabanındaki kayıtları otomatik yerel kapağa geçirir."""
+    if not remote_url or not local_cover_url or not config.DB_PATH.exists():
+        return
+    cache_key = (str(config.DB_PATH), remote_url)
+    with _PROXY_SYNC_LOCK:
+        if cache_key in _HEALED_COVER_URLS:
+            return
+    try:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute(
+                    "UPDATE entries SET cover_url = ? WHERE cover_url = ?",
+                    (local_cover_url, remote_url),
+                )
+                conn.execute(
+                    "UPDATE calendar_events SET cover_url = ? WHERE cover_url = ?",
+                    (local_cover_url, remote_url),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        with _PROXY_SYNC_LOCK:
+            if len(_HEALED_COVER_URLS) > 4096:
+                _HEALED_COVER_URLS.clear()
+            _HEALED_COVER_URLS.add(cache_key)
+    except Exception:
+        pass
+
+
+def fetch_or_cache_proxy_image(target_url: str) -> tuple[bytes, str, str]:
+    """
+    /api/image-proxy isteklerini kalıcı yerel disk önbelleği, tekil-uçuş (singleflight) kilidi,
+    sunucu başına eşzamanlılık sınırı (CDN hız sınırı koruması), otomatik yeniden deneme ve
+    SQLite kendi-kendini-onarma (self-healing) ile karşılar.
+    """
+    url = str(target_url or "").strip()
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Geçerli bir http/https görsel URL'si gerekli.")
+
+    db.ensure_directories()
+    url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()[:18]
+
+    # 1. Hızlı disk önbelleği kontrolü (0 ağ isteği)
+    hit = _find_cached_proxy_cover(url_hash)
+    if hit is not None:
+        _heal_remote_cover_in_db(url, hit[2])
+        return hit
+
+    url_lock = _get_inflight_url_lock(url_hash)
+    with url_lock:
+        # Eşzamanlı bekleyen ikinci istek için tekrar kontrol et
+        hit = _find_cached_proxy_cover(url_hash)
+        if hit is not None:
+            _heal_remote_cover_in_db(url, hit[2])
+            return hit
+
+        candidates = [url]
+        mal_fb = clean_mal_cdn_fallback_url(url)
+        if mal_fb and mal_fb not in candidates:
+            candidates.append(mal_fb)
+
+        host_sem = _get_host_semaphore(parsed.hostname or "")
+        last_exc: Exception | None = None
+        raw: bytes = b""
+        ctype: str = ""
+
+        with host_sem:
+            for cand in candidates:
+                for attempt in range(2):
+                    try:
+                        fetched_raw, fetched_ctype = fetch_url_bytes(cand, timeout=12.0)
+                        low_ct = fetched_ctype.lower()
+                        if low_ct.startswith(("text/html", "application/json")) or len(fetched_raw) < 32:
+                            raise ValueError(f"Görsel yerine geçersiz içerik döndü ({fetched_ctype or 'boş'})")
+                        raw, ctype = fetched_raw, fetched_ctype
+                        break
+                    except urllib.error.HTTPError as exc:
+                        last_exc = exc
+                        # 429 veya 5xx geçici CDN hatalarında kısa bekleme sonrası tekrar dene
+                        if exc.code in (408, 425, 429, 500, 502, 503, 504) and attempt == 0:
+                            time.sleep(0.35)
+                            continue
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt == 0:
+                            time.sleep(0.35)
+                            continue
+                        break
+                if raw:
+                    break
+
+        if not raw:
+            raise RuntimeError(str(last_exc or "Görsel indirilemedi."))
+
+        ext = infer_image_ext(url, ctype) or ".jpg"
+        mime = {
+            ".jpg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }.get(ext, "image/jpeg")
+
+        fname = f"cover_u_{url_hash}{ext}"
+        final_path = config.COVERS_DIR / fname
+        tmp_path = config.COVERS_DIR / f".tmp_{url_hash}_{threading.get_ident()}{ext}"
+        try:
+            tmp_path.write_bytes(raw)
+            os.replace(tmp_path, final_path)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+        local_cover_url = f"/api/covers/{fname}"
+        _heal_remote_cover_in_db(url, local_cover_url)
+        return raw, mime, local_cover_url
 
 
 def save_gif_bytes(raw: bytes, ext: str = ".gif") -> tuple[str, int, int]:

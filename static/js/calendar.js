@@ -235,7 +235,7 @@ function renderMiniCalendarCover(entryId, fallbackTitle, fallbackCategory, expli
   const fallbackStyle = `background:linear-gradient(135deg,${cat.grad[0]},${cat.grad[1]});padding:0;align-items:center;justify-content:center;font-size:16px`;
   if (explicitCoverUrl) {
     const src = resolveCoverSrc(explicitCoverUrl);
-    return `<div class="cal-item-cover"><img src="${esc(src)}" alt="${esc(fallbackTitle)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="gen-poster" style="display:none;${fallbackStyle}">${cat.icon}</div></div>`;
+    return `<div class="cal-item-cover"><img src="${esc(src)}" data-raw-cover="${esc(explicitCoverUrl)}" alt="${esc(fallbackTitle)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="window.__medyaPosterLoad&&window.__medyaPosterLoad(this)" onerror="window.__medyaPosterErr&&window.__medyaPosterErr(this)" /><div class="gen-poster" style="display:none;${fallbackStyle}">${cat.icon}</div></div>`;
   }
   const entry = entryId ? state.entries.find((e) => e.id === Number(entryId)) : null;
   if (entry) {

@@ -261,10 +261,105 @@ function resolveCoverSrc(coverUrl) {
   return `/api/image-proxy?url=${encodeURIComponent(coverUrl)}`;
 }
 
-function renderPosterHtml(entry, compact = false) {
+function handlePosterImgLoad(img) {
+  if (!img) return;
+  img.style.display = "";
+  img.style.opacity = "";
+  img.style.position = "";
+  const fb = img.nextElementSibling;
+  if (fb && fb.classList.contains("gen-poster")) {
+    fb.style.display = "none";
+  }
+}
+
+function handlePosterImgError(img) {
+  if (!img) return;
+  const step = Number(img.dataset.errStep || "0");
+  const raw = img.dataset.rawCover || "";
+  const fb = img.nextElementSibling && img.nextElementSibling.classList.contains("gen-poster")
+    ? img.nextElementSibling
+    : null;
+
+  // Stage 1: Staggered proxy retry (keeps img rendered with opacity:0 so Gecko/Zen doesn't abort lazy fetch)
+  if (step === 0 && raw) {
+    img.dataset.errStep = "1";
+    img.loading = "eager";
+    if (fb) {
+      img.style.opacity = "0";
+      img.style.position = "absolute";
+      fb.style.display = "flex";
+    }
+    const delay = 450 + Math.floor(Math.random() * 850);
+    setTimeout(() => {
+      if (!img.isConnected) return;
+      const base = resolveCoverSrc(raw);
+      if (!base) return;
+      const sep = base.includes("?") ? "&" : "?";
+      img.src = `${base}${sep}_r=1`;
+    }, delay);
+    return;
+  }
+
+  // Stage 2: Direct remote URL fallback bypassing local proxy
+  if (step === 1 && /^https?:\/\//i.test(raw)) {
+    img.dataset.errStep = "2";
+    img.loading = "eager";
+    img.referrerPolicy = "no-referrer";
+    if (fb) {
+      img.style.opacity = "0";
+      img.style.position = "absolute";
+      fb.style.display = "flex";
+    }
+    img.src = raw;
+    return;
+  }
+
+  // Stage 3: All attempts exhausted -> show generated fallback poster cleanly
+  img.dataset.errStep = "3";
+  img.style.opacity = "";
+  img.style.position = "";
+  img.style.display = "none";
+  if (fb) {
+    fb.style.display = "flex";
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.__medyaPosterLoad = handlePosterImgLoad;
+  window.__medyaPosterErr = handlePosterImgError;
+}
+
+function healEntryCoverInDom(entryId, rawCoverUrl, loadedSrc = "") {
+  if (!entryId || !rawCoverUrl) return;
+  const selector = [
+    `[data-open-id="${entryId}"] img[data-raw-cover]`,
+    `[data-entry-id="${entryId}"] img[data-raw-cover]`,
+    `[data-cal-open-entry="${entryId}"] img[data-raw-cover]`,
+  ].join(", ");
+  const nextSrc = loadedSrc || resolveCoverSrc(rawCoverUrl);
+  document.querySelectorAll(selector).forEach((el) => {
+    const failed = Number(el.dataset.errStep || "0") > 0 || el.style.display === "none" || el.naturalWidth === 0;
+    if (failed || el.dataset.rawCover !== rawCoverUrl) {
+      el.dataset.rawCover = rawCoverUrl;
+      el.dataset.errStep = "0";
+      el.loading = "eager";
+      el.style.display = "";
+      el.style.opacity = "";
+      el.style.position = "";
+      el.src = nextSrc;
+      const fb = el.nextElementSibling;
+      if (fb && fb.classList.contains("gen-poster")) {
+        fb.style.display = "none";
+      }
+    }
+  });
+}
+
+function renderPosterHtml(entry, compact = false, eager = false) {
   const cat = CATEGORIES[entry.category] || CATEGORIES.game;
   if (entry.cover_url) {
-    return `<img src="${esc(resolveCoverSrc(entry.cover_url))}" alt="${esc(entry.title)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+    const loadAttr = eager ? "eager" : "lazy";
+    return `<img src="${esc(resolveCoverSrc(entry.cover_url))}" data-raw-cover="${esc(entry.cover_url)}" alt="${esc(entry.title)}" loading="${loadAttr}" decoding="async" referrerpolicy="no-referrer" onload="window.__medyaPosterLoad&&window.__medyaPosterLoad(this)" onerror="window.__medyaPosterErr&&window.__medyaPosterErr(this)" />
             <div class="gen-poster" style="display:none;background:${posterGradient(entry)}">
               <div class="gen-poster-top"><span>${cat.icon}</span></div>
               ${compact ? "" : `<div class="gen-poster-initials">${esc(getInitials(entry.title))}</div>`}
@@ -437,6 +532,7 @@ export {
   posterGradient,
   resolveCoverSrc,
   renderPosterHtml,
+  healEntryCoverInDom,
   toast,
   api,
   loadImageForCanvas,

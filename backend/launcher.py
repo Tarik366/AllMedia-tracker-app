@@ -28,7 +28,7 @@ from .browsers import (
     launch_pywebview_window,
     open_url_in_browser,
 )
-from .router import SERVER_REF, AppHandler
+from .router import SERVER_REF, AppHTTPServer, AppHandler
 
 __all__ = [
     "build_chromium_app_command",
@@ -208,7 +208,7 @@ def run_app() -> None:
         return
 
     port = pick_available_port(args.host, args.port)
-    httpd = ThreadingHTTPServer((args.host, port), AppHandler)
+    httpd = AppHTTPServer((args.host, port), AppHandler)
     actual_port = httpd.server_address[1]
     SERVER_REF["httpd"] = httpd
     url = f"http://{args.host}:{actual_port}/"
