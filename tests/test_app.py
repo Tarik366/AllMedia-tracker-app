@@ -574,14 +574,45 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
 
     def test_13_launcher_mode_app_routing(self) -> None:
         from unittest.mock import patch
-        from backend import launcher
+        from backend import browsers, launcher
 
         cmd = launcher.build_chromium_app_command("msedge.exe", "http://127.0.0.1:47821/")
         self.assertEqual(cmd[0], "msedge.exe")
         self.assertIn("--app=http://127.0.0.1:47821/", cmd)
-        self.assertIn("--new-window", cmd)
+        # CRITICAL: --new-window MUST NOT be passed alongside --app=, otherwise Edge/Chrome opens a regular tabbed window!
+        self.assertNotIn("--new-window", cmd)
 
-        # mode == "app" launches Chromium app subprocess and must NOT open regular browser
+        # Opera / Opera GX ignore --app= and open a regular browser tab, so they must NOT be marked supports_app_mode
+        for b in browsers.BROWSER_CATALOG:
+            if b["id"] in ("opera", "opera_gx"):
+                self.assertFalse(b["supports_app_mode"])
+
+        # 1. open_desktop_app_window (mode == "app", engine == "auto") prioritizes native pywebview desktop window FIRST,
+        #    even when user's preferred browser is Zen Browser!
+        with patch.object(launcher, "launch_pywebview_window", return_value=True) as mock_wv, \
+             patch.object(launcher.subprocess, "Popen") as mock_popen, \
+             patch.object(launcher.webbrowser, "open") as mock_wb:
+            used_kind, proc = launcher.open_desktop_app_window("http://127.0.0.1:47821/", engine="auto", pref_browser="zen")
+            self.assertEqual(used_kind, "webview")
+            self.assertIsNone(proc)
+            mock_wv.assert_called_once_with("http://127.0.0.1:47821/")
+            mock_popen.assert_not_called()
+            mock_wb.assert_not_called()
+
+        # 2. If pywebview is unavailable, open_desktop_app_window falls back to frameless Chromium --app= (NOT Zen browser tab!)
+        with patch.object(launcher, "launch_pywebview_window", return_value=False), \
+             patch.object(launcher, "find_chromium_app_browser", return_value="msedge.exe"), \
+             patch.object(launcher.subprocess, "Popen", return_value="FAKE_APP_PROC") as mock_popen, \
+             patch.object(launcher.webbrowser, "open") as mock_wb:
+            used_kind, proc = launcher.open_desktop_app_window("http://127.0.0.1:47821/", engine="auto", pref_browser="zen")
+            self.assertEqual(used_kind, "chromium")
+            self.assertEqual(proc, "FAKE_APP_PROC")
+            called_args = mock_popen.call_args[0][0]
+            self.assertIn("--app=http://127.0.0.1:47821/", called_args)
+            self.assertNotIn("--new-window", called_args)
+            mock_wb.assert_not_called()
+
+        # 3. Direct launch_window(mode="app") launches Chromium --app subprocess without opening regular browser
         with patch.object(launcher, "find_chromium_app_browser", return_value="msedge.exe"), \
              patch.object(launcher.subprocess, "Popen", return_value="FAKE_PROC") as mock_popen, \
              patch.object(launcher.webbrowser, "open") as mock_wb:
@@ -590,7 +621,7 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             mock_popen.assert_called_once()
             mock_wb.assert_not_called()
 
-        # mode == "browser" opens regular browser and must NOT spawn Chromium --app
+        # 4. mode == "browser" opens regular browser and must NOT spawn Chromium --app
         with patch.object(launcher.subprocess, "Popen") as mock_popen, \
              patch.object(launcher.webbrowser, "open") as mock_wb:
             proc = launcher.launch_window("http://127.0.0.1:47821/", mode="browser")

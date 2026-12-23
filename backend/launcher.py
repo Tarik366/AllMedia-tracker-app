@@ -43,6 +43,7 @@ __all__ = [
     "is_app_already_running",
     "launch_pywebview_window",
     "launch_window",
+    "open_desktop_app_window",
     "open_url_in_browser",
     "pick_available_port",
     "run_app",
@@ -146,10 +147,18 @@ def launch_window(
     return None
 
 
-def _open_app_fallback_after_chromium(url: str, preferred_browser: str = "auto") -> bool:
-    """Chromium --app açılamadığında önce pywebview, yoksa Zen/Firefox, yoksa sistem tarayıcısını açar."""
-    if launch_pywebview_window(url):
-        return True
+def _resolve_chromium_app_pref(pref_browser: str) -> str:
+    """Seçili tarayıcı gerçek --app= modunu destekliyorsa ID'sini, desteklemiyorsa 'auto' döndürür."""
+    norm = str(pref_browser or "auto").strip().lower()
+    if norm in ("", "auto", "system"):
+        return "auto"
+    spec = find_browser_by_id(norm)
+    if spec and spec.get("family") == "chromium" and spec.get("supports_app_mode"):
+        return norm
+    return "auto"
+
+
+def _open_gecko_or_system_fallback(url: str, preferred_browser: str = "auto") -> None:
     gecko = find_gecko_browser(preferred_id=preferred_browser if preferred_browser not in ("auto", "system") else "")
     if gecko:
         try:
@@ -158,11 +167,53 @@ def _open_app_fallback_after_chromium(url: str, preferred_browser: str = "auto")
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            return False
+            return
         except Exception:
             pass
     webbrowser.open(url, new=1)
-    return False
+
+
+def open_desktop_app_window(
+    url: str,
+    *,
+    engine: str = "auto",
+    pref_browser: str = "auto",
+) -> tuple[str, subprocess.Popen[Any] | None]:
+    """
+    --mode app için masaüstü uygulama penceresi açar:
+    1. engine in ('auto', 'webview'): Önce gerçek yerel masaüstü penceresi (pywebview / Windows WebView2) dener.
+       Tarayıcı sekmesi veya adres çubuğu yoktur; Zen/Firefox/Edge fark etmeksizin gerçek uygulama olarak açılır.
+    2. pywebview kurulu değilse (veya engine == 'chromium' seçildiyse): Çerçevesiz Chromium '--app=' penceresi açar.
+    3. Sadece kullanıcı açıkça engine == 'browser' seçtiyse veya hiçbir masaüstü motoru yoksa tarayıcıya düşer.
+    Dönüş: (kullanılan_yöntem, subprocess_veya_None) — 'webview' döndüğünde pencere kapanana dek bloklamıştır.
+    """
+    norm_engine = str(engine or "auto").strip().lower()
+    norm_browser = str(pref_browser or "auto").strip().lower()
+
+    if norm_engine == "browser":
+        proc = launch_window(url, mode="app", engine="browser", browser_id=norm_browser)
+        return ("browser", proc)
+
+    if norm_engine in ("auto", "webview"):
+        if launch_pywebview_window(url):
+            return ("webview", None)
+        # pywebview yoksa çerçevesiz Chromium --app= penceresine geç (Zen seçili olsa bile tarayıcı sekmesi yerine app penceresi dener)
+        c_pref = _resolve_chromium_app_pref(norm_browser)
+        proc = launch_window(url, mode="app", engine="chromium", browser_id=c_pref)
+        if proc is not None:
+            return ("chromium", proc)
+        _open_gecko_or_system_fallback(url, preferred_browser=norm_browser)
+        return ("fallback_browser", None)
+
+    # norm_engine == "chromium"
+    c_pref = _resolve_chromium_app_pref(norm_browser)
+    proc = launch_window(url, mode="app", engine="chromium", browser_id=c_pref)
+    if proc is not None:
+        return ("chromium", proc)
+    if launch_pywebview_window(url):
+        return ("webview", None)
+    _open_gecko_or_system_fallback(url, preferred_browser=norm_browser)
+    return ("fallback_browser", None)
 
 
 def run_app() -> None:
@@ -198,11 +249,7 @@ def run_app() -> None:
     if mode != "server" and is_app_already_running(args.host, args.port):
         url = f"http://{args.host}:{args.port}/"
         if mode == "app":
-            if engine == "webview" and launch_pywebview_window(url):
-                return
-            proc = launch_window(url, mode="app", engine=engine, browser_id=pref_browser)
-            if proc is None and engine != "browser":
-                _open_app_fallback_after_chromium(url, preferred_browser=pref_browser)
+            open_desktop_app_window(url, engine=engine, pref_browser=pref_browser)
         else:
             launch_window(url, mode="browser", browser_id=pref_browser)
         return
@@ -222,27 +269,20 @@ def run_app() -> None:
         if mode == "server":
             server_thread.join()
         elif mode == "app":
-            if engine == "webview":
-                if launch_pywebview_window(url):
-                    httpd.shutdown()
-                    return
-            proc = launch_window(url, mode="app", engine=engine, browser_id=pref_browser)
-            if proc is not None:
+            used_kind, proc = open_desktop_app_window(url, engine=engine, pref_browser=pref_browser)
+            if used_kind == "webview":
+                # pywebview penceresi kullanıcı tarafından kapatıldı -> sunucuyu temizce kapat
+                httpd.shutdown()
+            elif proc is not None:
                 started_at = time.monotonic()
                 proc.wait()
-                # Tarayıcı pencereyi zaten açık olan bir sürece devrettiyse (Zen/Firefox/Edge <2s), sunucuyu açık tut
+                # Tarayıcı pencereyi zaten açık olan bir sürece devrettiyse (<2s), sunucuyu açık tut
                 if time.monotonic() - started_at < 2.0:
                     server_thread.join()
                 else:
                     httpd.shutdown()
-            elif engine == "browser":
-                server_thread.join()
             else:
-                blocking_webview_closed = _open_app_fallback_after_chromium(url, preferred_browser=pref_browser)
-                if blocking_webview_closed:
-                    httpd.shutdown()
-                else:
-                    server_thread.join()
+                server_thread.join()
         else:
             launch_window(url, mode="browser", browser_id=pref_browser)
             server_thread.join()

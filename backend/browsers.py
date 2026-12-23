@@ -149,7 +149,7 @@ BROWSER_CATALOG: tuple[dict[str, Any], ...] = (
         "id": "opera_gx",
         "name": "Opera GX",
         "family": "chromium",
-        "supports_app_mode": True,
+        "supports_app_mode": False,
         "exe_names": (),
         "path_bins": (),
         "win_rel_paths": (
@@ -162,7 +162,7 @@ BROWSER_CATALOG: tuple[dict[str, Any], ...] = (
         "id": "opera",
         "name": "Opera",
         "family": "chromium",
-        "supports_app_mode": True,
+        "supports_app_mode": False,
         "exe_names": ("opera.exe",),
         "path_bins": ("opera",),
         "win_rel_paths": (
@@ -200,8 +200,8 @@ BROWSER_CATALOG: tuple[dict[str, Any], ...] = (
     },
 )
 
-# Chromium --app= öncelik sırası (Edge/Chrome/Brave/Vivaldi/Opera/Chromium)
-CHROMIUM_APP_PRIORITY = ("edge", "chrome", "brave", "vivaldi", "chromium", "opera", "opera_gx")
+# Chromium --app= öncelik sırası (Opera/Opera GX --app bayrağını yoksayıp sekme açtığı için hariç tutulur)
+CHROMIUM_APP_PRIORITY = ("edge", "chrome", "brave", "vivaldi", "chromium")
 
 
 def has_pywebview() -> bool:
@@ -466,16 +466,22 @@ def build_chromium_app_command(
     profile_name: str = "window_profile",
     size: str = "1380,880",
 ) -> list[str]:
+    """
+    Çerçevesiz bağımsız Chromium uygulama penceresi komutu.
+    ÖNEMLİ: '--new-window' bayrağı '--app=' ile BİRLİKTE KULLANILMAMALIDIR;
+    birlikte verildiğinde Edge/Chrome sekme çubuklu normal tarayıcı penceresi açar!
+    """
     profile_dir = config.DATA_DIR / profile_name
     profile_dir.mkdir(parents=True, exist_ok=True)
     return [
         browser_path,
         f"--app={url}",
-        "--new-window",
         f"--user-data-dir={profile_dir}",
         f"--window-size={size}",
+        "--class=MedyaGunlugu",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-extensions",
         "--disable-features=Translate",
     ]
 
@@ -508,21 +514,31 @@ def launch_pywebview_window(
     min_size: tuple[int, int] = (960, 640),
     close_on_url_prefix: str = "",
 ) -> bool:
-    """pywebview (Windows WebView2) ile tarayıcıdan tamamen bağımsız yerel masaüstü penceresi açar."""
+    """pywebview (Windows WebView2) ile tarayıcıdan tamamen bağımsız gerçek masaüstü uygulama penceresi açar."""
     try:
         import webview  # type: ignore
     except Exception:
         return False
     try:
+        is_oauth_popup = bool(close_on_url_prefix)
+        try:
+            webview.settings["ALLOW_DOWNLOADS"] = True
+            webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        except Exception:
+            pass
+
         win = webview.create_window(
             title,
             url,
             width=width,
             height=height,
             min_size=min_size,
-            background_color="#0b1120",
+            resizable=True,
+            text_select=True,
+            zoomable=True,
+            background_color="#090d16",
         )
-        if close_on_url_prefix and win is not None:
+        if is_oauth_popup and win is not None:
             prefix_low = close_on_url_prefix.lower()
 
             def _watch_callback() -> None:
@@ -540,7 +556,14 @@ def launch_pywebview_window(
 
             threading.Thread(target=_watch_callback, daemon=True).start()
 
-        webview.start(gui="edgechromium" if os.name == "nt" else None)
+        cache_subdir = "webview2_oauth_cache" if is_oauth_popup else "webview2_app_cache"
+        storage_dir = config.DATA_DIR / cache_subdir
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        webview.start(
+            gui="edgechromium" if os.name == "nt" else None,
+            private_mode=is_oauth_popup,
+            storage_path=str(storage_dir),
+        )
         return True
     except Exception:
         return False
