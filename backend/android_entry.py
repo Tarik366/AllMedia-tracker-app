@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import config, db, logger as app_logger
 from .router import SERVER_REF, AppHandler
-from .services import plugins as plugins_svc
+from .services import device_sync as device_sync_svc, plugins as plugins_svc
 
 _ANDROID_LOCK = threading.RLock()
 _ANDROID_SERVER: ThreadingHTTPServer | None = None
@@ -84,6 +84,10 @@ def stop_android_server() -> bool:
     if srv is None:
         return False
 
+    try:
+        device_sync_svc.stop_lan_sync_host()
+    except Exception:
+        pass
     try:
         plugins_svc.unload_all_plugins()
     except Exception:

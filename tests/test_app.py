@@ -3457,6 +3457,198 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.assertIn("__medyaHandleBackPress", kt_txt)
         self.assertIn("__medyaHandleAndroidShare", kt_txt)
 
+    def test_35_device_lan_sync_two_way_merge_media_and_security(self) -> None:
+        """PC <-> Android LAN cihaz eşitleme: PIN güvenliği, akıllı tekilleştirme, Last-Write-Wins ve medya aktarımı."""
+        from backend.services import device_sync
+
+        # 1. Host default OFF
+        st, _, raw = self.req("GET", "/api/sync/device/status")
+        self.assertEqual(st, 200)
+        s0 = json.loads(raw)
+        self.assertFalse(s0["running"])
+
+        # Seed host entry + local cover PNG
+        st_e, _, e_raw = self.req("POST", "/api/entries", {
+            "title": "Sync Shared RPG",
+            "category": "game",
+            "status": "in_progress",
+            "rating": 8.0,
+            "synopsis": "PC tarafindan gelen ozet.",
+            "cover_url": "/api/covers/cover_sync_pc.png",
+        })
+        self.assertEqual(st_e, 201)
+        host_eid = json.loads(e_raw)["entry"]["id"]
+
+        # Force older updated_at so newer peer edit wins in Last-Write-Wins
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                conn.execute("UPDATE entries SET updated_at = '2026-01-01 10:00:00' WHERE id = ?", (host_eid,))
+                conn.commit()
+            finally:
+                conn.close()
+
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        (config.COVERS_DIR / "cover_sync_pc.png").write_bytes(tiny_png)
+
+        try:
+            # 2. Start LAN host on ephemeral port & verify PIN + Pairing Code
+            st_start, _, raw_start = self.req("POST", "/api/sync/device/host/start", {
+                "port": 0,
+                "device_name": "Test-PC-Host",
+            })
+            self.assertEqual(st_start, 200)
+            hst = json.loads(raw_start)
+            self.assertTrue(hst["running"])
+            self.assertEqual(len(hst["pin"]), 6)
+            self.assertIn("|", hst["pairing_code"])
+            sync_port = hst["port"]
+            old_pin = hst["pin"]
+
+            # Rotate PIN
+            st_np, _, raw_np = self.req("POST", "/api/sync/device/host/new-pin", {})
+            self.assertEqual(st_np, 200)
+            pin = json.loads(raw_np)["pin"]
+            self.assertEqual(len(pin), 6)
+            if pin == old_pin:
+                _, _, raw_np2 = self.req("POST", "/api/sync/device/host/new-pin", {})
+                pin = json.loads(raw_np2)["pin"]
+
+            base_peer = f"127.0.0.1:{sync_port}"
+
+            # 3. Security: ping requires no PIN (no sensitive data), snapshot rejects wrong PIN
+            ping_res = device_sync.test_peer_connection(base_peer, "")
+            self.assertTrue(ping_res["ok"])
+            self.assertFalse(ping_res["authenticated"])
+            self.assertEqual(ping_res["device_name"], "Test-PC-Host")
+
+            with self.assertRaises(ValueError):
+                device_sync.test_peer_connection(base_peer, "000000" if pin != "000000" else "999999")
+
+            # Valid PIN succeeds via pairing code format
+            auth_res = device_sync.test_peer_connection(f"{base_peer}|{pin}", "")
+            self.assertTrue(auth_res["authenticated"])
+
+            # 4. Pull snapshot & verify media manifest + cover binary download + path traversal rejection
+            _, snap_bytes = device_sync._peer_http(f"http://{base_peer}", "/sync/snapshot", pin=pin)
+            snap_payload = json.loads(snap_bytes.decode("utf-8"))
+            self.assertTrue(snap_payload["ok"])
+            cover_names = [c["name"] for c in snap_payload["media_manifest"]["covers"]]
+            self.assertIn("cover_sync_pc.png", cover_names)
+
+            _, dl_png = device_sync._peer_http(f"http://{base_peer}", "/sync/media/covers/cover_sync_pc.png", pin=pin)
+            self.assertEqual(dl_png, tiny_png)
+
+            with self.assertRaises(ValueError):
+                device_sync._peer_http(f"http://{base_peer}", "/sync/media/covers/..%2Fsecret.png", pin=pin)
+            with self.assertRaises(ValueError):
+                device_sync.save_synced_media_file("covers", "bad.png", b"not-an-image-at-all")
+
+            # 5. Apply smart_merge from simulated Phone peer (newer edit on Shared RPG + Phone-Only Anime + Episode)
+            phone_snapshot = {
+                "entries": [
+                    {
+                        "id": 9001,
+                        "title": "Sync Shared RPG",
+                        "category": "game",
+                        "status": "completed",
+                        "rating": 9.8,
+                        "notes": "Telefonda bitirildi!",
+                        "synopsis": "",  # Host's non-empty synopsis must be preserved!
+                        "updated_at": "2026-12-20 15:00:00",
+                    },
+                    {
+                        "id": 9002,
+                        "title": "Phone Exclusive Anime",
+                        "category": "anime",
+                        "status": "in_progress",
+                        "progress_current": 5,
+                        "progress_total": 12,
+                        "progress_unit": "bölüm",
+                        "rating": 9.0,
+                        "updated_at": "2026-12-20 16:00:00",
+                    },
+                ],
+                "episodes": [
+                    {
+                        "entry_id": 9002,
+                        "season": 1,
+                        "episode_number": 5,
+                        "title": "Phone Ep 5",
+                        "rating": 9.5,
+                        "watched": True,
+                        "updated_at": "2026-12-20 16:05:00",
+                    }
+                ],
+                "gifs": [],
+                "calendar_events": [],
+                "dramas": [],
+                "drama_events": [],
+                "tier_lists": [],
+                "award_lists": [],
+            }
+            _, apply_bytes = device_sync._peer_http(
+                f"http://{base_peer}",
+                "/sync/apply",
+                method="POST",
+                pin=pin,
+                json_body={"mode": "smart_merge", "snapshot": phone_snapshot},
+            )
+            apply_res = json.loads(apply_bytes.decode("utf-8"))
+            self.assertTrue(apply_res["ok"])
+            self.assertEqual(apply_res["stats"]["entries_added"], 1)
+            self.assertEqual(apply_res["stats"]["entries_updated"], 1)
+            self.assertEqual(apply_res["stats"]["episodes_added"], 1)
+
+            # Re-applying the same phone snapshot must NOT duplicate anything!
+            _, apply_bytes2 = device_sync._peer_http(
+                f"http://{base_peer}",
+                "/sync/apply",
+                method="POST",
+                pin=pin,
+                json_body={"mode": "smart_merge", "snapshot": phone_snapshot},
+            )
+            apply_res2 = json.loads(apply_bytes2.decode("utf-8"))
+            self.assertEqual(apply_res2["stats"]["entries_added"], 0)
+            self.assertEqual(apply_res2["stats"]["entries_updated"], 0)
+            self.assertEqual(apply_res2["stats"]["episodes_added"], 0)
+
+            # Verify merged state in DB: Last-Write-Wins + non-empty synopsis preserved + zero duplicates
+            _, _, all_raw = self.req("GET", "/api/entries")
+            all_entries = json.loads(all_raw)["entries"]
+            shared_matches = [e for e in all_entries if e["title"] == "Sync Shared RPG"]
+            self.assertEqual(len(shared_matches), 1)
+            self.assertEqual(shared_matches[0]["status"], "completed")
+            self.assertAlmostEqual(shared_matches[0]["rating"], 9.8, places=1)
+            self.assertEqual(shared_matches[0]["synopsis"], "PC tarafindan gelen ozet.")
+            self.assertEqual(shared_matches[0]["cover_url"], "/api/covers/cover_sync_pc.png")
+
+            phone_matches = [e for e in all_entries if e["title"] == "Phone Exclusive Anime"]
+            self.assertEqual(len(phone_matches), 1)
+            _, _, ep_raw = self.req("GET", f"/api/entries/{phone_matches[0]['id']}/episodes")
+            eps = json.loads(ep_raw)["episodes"]
+            self.assertEqual(len(eps), 1)
+            self.assertEqual(eps[0]["title"], "Phone Ep 5")
+
+            # Upload cover via PUT /sync/media/covers/cover_sync_phone.png
+            _, put_raw = device_sync._peer_http(
+                f"http://{base_peer}",
+                "/sync/media/covers/cover_sync_phone.png",
+                method="PUT",
+                pin=pin,
+                raw_body=tiny_png,
+            )
+            self.assertTrue(json.loads(put_raw)["saved"])
+            self.assertTrue((config.COVERS_DIR / "cover_sync_phone.png").is_file())
+        finally:
+            st_stop, _, raw_stop = self.req("POST", "/api/sync/device/host/stop", {})
+            self.assertEqual(st_stop, 200)
+            self.assertFalse(json.loads(raw_stop)["running"])
+
 
 if __name__ == "__main__":
     unittest.main()

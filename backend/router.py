@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import browsers, config, db, logger as app_logger, media_utils
-from .services import backup, calendar, cloud_backup, dramas as dramas_svc, episodes, hltb as hltb_svc, mal_sync, plugins, search
+from .services import backup, calendar, cloud_backup, device_sync, dramas as dramas_svc, episodes, hltb as hltb_svc, mal_sync, plugins, search
 
 SERVER_REF: dict[str, Any] = {"httpd": None}
 
@@ -130,6 +130,10 @@ class AppHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
         try:
+            device_sync.stop_lan_sync_host()
+        except Exception:
+            pass
+        try:
             plugins.unload_all_plugins()
         except Exception:
             pass
@@ -193,6 +197,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json(mal_sync.get_mal_status(server_port=self._server_port()))
             elif path == "/api/sync/mal/oauth/diagnostics":
                 self.send_json(mal_sync.get_mal_oauth_diagnostics(server_port=self._server_port()))
+            elif path == "/api/sync/device/status":
+                self.send_json(device_sync.get_lan_sync_status())
+            elif path == "/api/sync/device/discover":
+                try:
+                    t_sec = float((qs.get("timeout", ["1.2"])[0] or "1.2").strip())
+                except ValueError:
+                    t_sec = 1.2
+                self.send_json({"ok": True, "peers": device_sync.discover_lan_peers(timeout=t_sec)})
             elif path == "/api/sync/mal/export-xml":
                 mtype = (qs.get("type", ["anime"])[0] or "anime").strip().lower()
                 as_json = (qs.get("format", [""])[0] or "").strip().lower() == "json"
@@ -517,6 +529,29 @@ class AppHandler(BaseHTTPRequestHandler):
                 body = self.read_json_body()
                 mode = str(body.get("mode") or "merge").strip()
                 self.send_json(cloud_backup.run_cloud_backup_restore(mode=mode))
+            elif path == "/api/sync/device/host/start":
+                body = self.read_json_body()
+                raw_port = body.get("port")
+                port_val = int(raw_port) if isinstance(raw_port, int) or (isinstance(raw_port, str) and raw_port.isdigit()) else None
+                self.send_json(device_sync.start_lan_sync_host(port=port_val, device_name=body.get("device_name")))
+            elif path == "/api/sync/device/host/stop":
+                self.send_json(device_sync.stop_lan_sync_host())
+            elif path == "/api/sync/device/host/new-pin":
+                self.send_json(device_sync.regenerate_pin())
+            elif path == "/api/sync/device/test":
+                body = self.read_json_body()
+                self.send_json(device_sync.test_peer_connection(str(body.get("peer_url") or ""), str(body.get("pin") or "")))
+            elif path == "/api/sync/device/run":
+                body = self.read_json_body()
+                self.send_json(
+                    device_sync.sync_with_peer(
+                        str(body.get("peer_url") or ""),
+                        str(body.get("pin") or ""),
+                        direction=str(body.get("direction") or "two_way"),
+                        strategy=str(body.get("strategy") or "smart_merge"),
+                        sync_media=bool(body.get("sync_media", True)),
+                    )
+                )
             elif path == "/api/backup/cloud/auto-run":
                 self.send_json(cloud_backup.maybe_run_auto_cloud_backup())
             elif path == "/api/backup/cloud/gdrive/start":

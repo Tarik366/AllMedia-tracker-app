@@ -15,7 +15,7 @@ import { loadDramas, renderDramasView, openDramaDetail, closeDramaModal, closeDr
 import { loadAndRenderTierList, hideQuickTierPopover, bindTierListEvents } from "./tierlist.js";
 import { loadAndRenderAwards, closeAwardModal, bindAwardsEvents } from "./awards.js";
 import { loadAndRenderCalendar, closeCalendarEventModal, bindCalendarEvents } from "./calendar.js";
-import { loadAppPreferences, loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
+import { loadAppPreferences, loadDeviceSyncStatus, loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
 import { applyLanguageToDom } from "./i18n.js";
 import { initPluginsRuntime, loadPluginsManager, bindPluginEvents, closeThemeBuilderModal, closePluginConfigModal, closePluginReportModal } from "./plugins.js";
 
@@ -239,6 +239,7 @@ function renderCurrentView() {
     loadEpisodeSettings();
     loadCoverSettingsAndAudit();
     loadBrowserSettings();
+    loadDeviceSyncStatus();
     loadCloudBackupSettings();
     loadSystemLogs();
     updateMissingReleaseDatesUi();

@@ -25,7 +25,7 @@ let activeCloudProvider = "local_folder";
 let gdrivePollTimer = null;
 
 function switchSettingsTab(tabKey) {
-  const valid = new Set(["general", "mal", "plugins", "media", "search", "app", "data", "logs"]);
+  const valid = new Set(["general", "mal", "plugins", "media", "search", "app", "device_sync", "data", "logs"]);
   const next = valid.has(tabKey) ? tabKey : "general";
   $$("#settingsNav .settings-nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.settingsTab === next);
@@ -1654,6 +1654,25 @@ export function bindSettingsEvents() {
     toast("Bulut anahtarları temizlendi ve özellik kapatıldı.", "info");
   });
 
+  // Device LAN Sync (PC <-> Android) bindings
+  $("#btnDsHostStart")?.addEventListener("click", handleDsHostStart);
+  $("#btnDsHostStop")?.addEventListener("click", handleDsHostStop);
+  $("#btnDsNewPin")?.addEventListener("click", handleDsNewPin);
+  $("#btnDsCopyPairing")?.addEventListener("click", handleDsCopyPairing);
+  $("#btnDsDiscover")?.addEventListener("click", handleDsDiscover);
+  $("#btnDsTestPeer")?.addEventListener("click", handleDsTestPeer);
+  $("#btnDsSyncTwoWay")?.addEventListener("click", () => handleDsRunSync("two_way"));
+  $("#btnDsSyncPull")?.addEventListener("click", () => handleDsRunSync("pull"));
+  $("#btnDsSyncPush")?.addEventListener("click", () => handleDsRunSync("push"));
+  $("#dsPeerUrl")?.addEventListener("input", () => {
+    const raw = ($("#dsPeerUrl")?.value || "").trim();
+    if (raw.includes("|")) {
+      const [addrPart, pinPart] = raw.split("|", 2);
+      if ($("#dsPeerUrl")) $("#dsPeerUrl").value = addrPart.trim();
+      if ($("#dsPeerPin") && pinPart) $("#dsPeerPin").value = pinPart.replace(/\s+/g, "");
+    }
+  });
+
   $("#btnRefreshLogs")?.addEventListener("click", loadSystemLogs);
   $("#btnDownloadLogs")?.addEventListener("click", () => {
     window.location.href = "/api/logs/download";
@@ -1731,4 +1750,224 @@ export function bindSettingsEvents() {
   });
 }
 
-export { loadAppPreferences, loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
+let lastDeviceSyncStatus = null;
+
+function formatPinReadable(pin) {
+  const clean = String(pin || "").replace(/\s+/g, "");
+  return clean.length === 6 ? `${clean.slice(0, 3)} ${clean.slice(3)}` : clean || "—";
+}
+
+function renderDeviceSyncStatus(st) {
+  if (!st) return;
+  lastDeviceSyncStatus = st;
+  const running = Boolean(st.running);
+  const badge = $("#navBadgeDeviceSync");
+  if (badge) badge.style.display = running ? "inline-flex" : "none";
+
+  const nameInput = $("#dsDeviceName");
+  if (nameInput && !nameInput.value && st.device_name) {
+    nameInput.value = st.device_name;
+  }
+  const peerInput = $("#dsPeerUrl");
+  if (peerInput && !peerInput.value && st.last_peer_url) {
+    peerInput.value = st.last_peer_url.replace(/^https?:\/\//i, "");
+  }
+
+  if ($("#btnDsHostStart")) $("#btnDsHostStart").style.display = running ? "none" : "inline-flex";
+  if ($("#btnDsHostStop")) $("#btnDsHostStop").style.display = running ? "inline-flex" : "none";
+  if ($("#btnDsNewPin")) $("#btnDsNewPin").style.display = running ? "inline-flex" : "none";
+  if ($("#btnDsCopyPairing")) $("#btnDsCopyPairing").style.display = running ? "inline-flex" : "none";
+  if ($("#dsHostActiveBox")) $("#dsHostActiveBox").style.display = running ? "block" : "none";
+
+  if (running) {
+    if ($("#dsAddrDisplay")) $("#dsAddrDisplay").textContent = st.primary_address || (st.addresses || [])[0] || `:${st.port}`;
+    if ($("#dsPinDisplay")) $("#dsPinDisplay").textContent = formatPinReadable(st.pin);
+    if ($("#dsHostStatusStrip")) {
+      const extraIps = (st.addresses || []).length > 1 ? ` (Diğer IP: ${st.addresses.slice(1).join(", ")})` : "";
+      const syncInfo = st.sync_count > 0 ? ` • ${st.sync_count} eşitleme tamamlandı` : "";
+      $("#dsHostStatusStrip").textContent = `🟢 Aktif (${st.device_name}) • Port ${st.port}${syncInfo}${extraIps}`;
+    }
+  } else if ($("#dsHostStatusStrip")) {
+    $("#dsHostStatusStrip").textContent = "⚪ Eşitleme sunucusu kapalı (Güvenli).";
+  }
+
+  if ($("#dsLastSyncStrip")) {
+    $("#dsLastSyncStrip").textContent = st.last_sync_at
+      ? `Son eşitleme (${st.last_sync_at}): ${st.last_sync_summary || "Tamamlandı"}`
+      : "Henüz cihaz eşitlemesi yapılmadı.";
+  }
+}
+
+async function loadDeviceSyncStatus() {
+  try {
+    const st = await api("/api/sync/device/status");
+    renderDeviceSyncStatus(st);
+  } catch {
+    // ignore
+  }
+}
+
+async function handleDsHostStart() {
+  const btn = $("#btnDsHostStart");
+  if (btn) btn.disabled = true;
+  try {
+    const device_name = ($("#dsDeviceName")?.value || "").trim();
+    const st = await api("/api/sync/device/host/start", {
+      method: "POST",
+      body: JSON.stringify({ device_name }),
+    });
+    renderDeviceSyncStatus(st);
+    toast("Wi-Fi eşitleme sunucusu başlatıldı ✓", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleDsHostStop() {
+  try {
+    const st = await api("/api/sync/device/host/stop", { method: "POST", body: "{}" });
+    renderDeviceSyncStatus(st);
+    toast("Wi-Fi eşitleme sunucusu durduruldu.", "info");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleDsNewPin() {
+  try {
+    const st = await api("/api/sync/device/host/new-pin", { method: "POST", body: "{}" });
+    renderDeviceSyncStatus(st);
+    toast("Yeni 6 haneli PIN üretildi.", "info");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleDsCopyPairing() {
+  const code = lastDeviceSyncStatus?.pairing_code || "";
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code);
+    toast("Eşleştirme kodu kopyalandı ✓", "success");
+  } catch {
+    toast(`Eşleştirme kodu: ${code}`, "info");
+  }
+}
+
+async function handleDsDiscover() {
+  const btn = $("#btnDsDiscover");
+  const listEl = $("#dsDiscoveredList");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "🔍 Taranıyor...";
+  }
+  try {
+    const res = await api("/api/sync/device/discover?timeout=1.3");
+    const peers = res.peers || [];
+    if (!listEl) return;
+    listEl.style.display = "flex";
+    if (!peers.length) {
+      listEl.innerHTML = `<div class="ds-peer-empty">Aynı Wi-Fi ağında açık sunucu bulunamadı. Karşı cihazda sunucuyu başlattığından emin ol veya IP adresini elle gir.</div>`;
+    } else {
+      listEl.innerHTML = peers
+        .map(
+          (p) => `
+          <button type="button" class="ds-peer-chip" data-peer-addr="${escOpt(p.address)}">
+            <span>${p.platform === "android" ? "📱" : "🖥️"} <strong>${escOpt(p.device_name)}</strong></span>
+            <small>${escOpt(p.address)}</small>
+          </button>`
+        )
+        .join("");
+      listEl.querySelectorAll(".ds-peer-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          if ($("#dsPeerUrl")) $("#dsPeerUrl").value = chip.dataset.peerAddr || "";
+          $("#dsPeerPin")?.focus();
+          toast("Cihaz seçildi — şimdi 6 haneli PIN'i gir.", "info");
+        });
+      });
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🔍 Aynı Wi-Fi'daki Cihazları Tara";
+    }
+  }
+}
+
+async function handleDsTestPeer() {
+  const peer_url = ($("#dsPeerUrl")?.value || "").trim();
+  const pin = ($("#dsPeerPin")?.value || "").trim();
+  const banner = $("#dsSyncResult");
+  try {
+    const res = await api("/api/sync/device/test", {
+      method: "POST",
+      body: JSON.stringify({ peer_url, pin }),
+    });
+    if (banner) {
+      banner.style.display = "block";
+      banner.className = "mal-result-banner success";
+      banner.textContent = res.message || "Bağlantı başarılı ✓";
+    }
+    toast(res.message || "Bağlantı başarılı ✓", "success");
+  } catch (err) {
+    if (banner) {
+      banner.style.display = "block";
+      banner.className = "mal-result-banner error";
+      banner.textContent = err.message;
+    }
+    toast(err.message, "error");
+  }
+}
+
+async function handleDsRunSync(direction) {
+  const peer_url = ($("#dsPeerUrl")?.value || "").trim();
+  const pin = ($("#dsPeerPin")?.value || "").trim();
+  const strategy = ($("#dsSyncStrategy")?.value || "smart_merge").trim();
+  const sync_media = Boolean($("#dsSyncMedia")?.checked);
+  if (direction !== "two_way" && strategy === "replace") {
+    const msg =
+      direction === "pull"
+        ? "Bu cihazdaki tüm veriler karşı cihazdaki verilerle DEĞİŞTİRİLSİN mi?"
+        : "Karşı cihazdaki tüm veriler bu cihazdaki verilerle DEĞİŞTİRİLSİN mi?";
+    if (!confirm(msg)) return;
+  }
+  const btns = ["#btnDsSyncTwoWay", "#btnDsSyncPull", "#btnDsSyncPush"].map((s) => $(s)).filter(Boolean);
+  btns.forEach((b) => (b.disabled = true));
+  const banner = $("#dsSyncResult");
+  if (banner) {
+    banner.style.display = "block";
+    banner.className = "mal-result-banner";
+    banner.textContent = "🔄 Eşitleme yapılıyor (veriler ve medya aktarılıyor)...";
+  }
+  try {
+    const res = await api("/api/sync/device/run", {
+      method: "POST",
+      body: JSON.stringify({ peer_url, pin, direction, strategy, sync_media }),
+    });
+    if (banner) {
+      banner.style.display = "block";
+      banner.className = "mal-result-banner success";
+      banner.textContent = `✅ ${res.summary}`;
+    }
+    toast("Cihaz eşitleme tamamlandı ✓", "success");
+    await loadDeviceSyncStatus();
+    await actions.loadEntries?.();
+    await actions.loadGifs?.();
+    await actions.loadDramas?.();
+  } catch (err) {
+    if (banner) {
+      banner.style.display = "block";
+      banner.className = "mal-result-banner error";
+      banner.textContent = `❌ ${err.message}`;
+    }
+    toast(err.message, "error");
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+  }
+}
+
+export { loadAppPreferences, loadDeviceSyncStatus, loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
