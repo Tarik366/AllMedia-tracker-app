@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import config, db
+from .. import config, db, logger as app_logger
 
 VALID_PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,48}$")
 VALID_CSS_VAR_RE = re.compile(r"^--[a-z0-9-]{2,40}$")
@@ -522,12 +522,14 @@ def _load_python_plugin_locked(meta: dict[str, Any]) -> bool:
 
         _LOADED_PY[pid] = rt
         _append_log(pid, f"Yüklendi (v{meta['version']})")
+        app_logger.info("plugins", f"Python eklentisi yüklendi: {pid} v{meta['version']}")
         return True
     except Exception as exc:
         sys.modules.pop(mod_name, None)
         tb = traceback.format_exc(limit=3).strip()
         _PLUGIN_ERRORS[pid] = f"{exc}\n{tb}"
         _append_log(pid, f"Yükleme hatası: {exc}")
+        app_logger.error("plugins", f"Python eklentisi yüklenemedi ({pid}): {exc}", detail=tb)
         return False
 
 
@@ -580,6 +582,7 @@ def emit_hook(event_name: str, *args: Any) -> None:
         except Exception as exc:
             _PLUGIN_ERRORS[pid] = f"Kanca hatası ({ev}): {exc}"
             _append_log(pid, f"Kanca hatası ({ev}): {exc}")
+            app_logger.error("plugins", f"Eklenti kanca hatası ({pid} / {ev}): {exc}")
 
 
 def apply_search_hook(category: str, query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -632,6 +635,7 @@ def dispatch_plugin_route(
     except Exception as exc:
         _PLUGIN_ERRORS[pid] = f"Route hatası ({m} {clean_sub}): {exc}"
         _append_log(pid, f"Route hatası ({m} {clean_sub}): {exc}")
+        app_logger.error("plugins", f"Eklenti route hatası ({pid} {m} {clean_sub}): {exc}")
         return 500, {"error": f"Eklenti hatası: {exc}"}
 
 

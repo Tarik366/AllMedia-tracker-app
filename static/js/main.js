@@ -11,10 +11,11 @@ import { renderLibrary, openEntryModal, closeEntryModal, uploadCoverFile, bindLi
 import { openEpisodesModal, closeEpisodesModal, bindEpisodeEvents } from "./episodes.js";
 import { renderYoutubeView, openYoutubeModal, closeYoutubeModal, bindYoutubeEvents } from "./youtube.js";
 import { loadGifs, renderGifsView, openGifModal, closeGifModal, uploadGifFile, bindGifEvents } from "./gifs.js";
+import { loadDramas, renderDramasView, openDramaDetail, closeDramaModal, closeDramaEventModal, closeDramaLightbox, uploadDramaCoverFile, uploadDramaEventScreenshotFile, bindDramaEvents } from "./dramas.js";
 import { loadAndRenderTierList, hideQuickTierPopover, bindTierListEvents } from "./tierlist.js";
 import { loadAndRenderAwards, closeAwardModal, bindAwardsEvents } from "./awards.js";
 import { loadAndRenderCalendar, closeCalendarEventModal, bindCalendarEvents } from "./calendar.js";
-import { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
+import { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
 import { initPluginsRuntime, loadPluginsManager, bindPluginEvents, closeThemeBuilderModal, closePluginConfigModal, closePluginReportModal } from "./plugins.js";
 
 async function loadEntries() {
@@ -25,16 +26,77 @@ async function loadEntries() {
   renderCurrentView();
 }
 
+function setNavBadge(el, count) {
+  if (!el) return;
+  const n = Number(count) || 0;
+  el.textContent = String(n);
+  el.classList.toggle("is-zero", n <= 0);
+}
+
 function updateSidebarBadges() {
   const classicTotal = state.entries.filter((e) => e.category !== "youtube").length;
-  $("#badge-all").textContent = classicTotal;
+  setNavBadge($("#badge-all"), classicTotal);
+  setNavBadge($("#group-badge-media"), classicTotal);
+
   for (const cat of Object.keys(CATEGORIES)) {
     const count = state.entries.filter((e) => e.category === cat).length;
-    const el = $(`#badge-${cat}`);
-    if (el) el.textContent = count;
+    setNavBadge($(`#badge-${cat}`), count);
   }
-  const gEl = $("#badge-gifs");
-  if (gEl) gEl.textContent = state.gifs.length;
+  const ytCount = state.entries.filter((e) => e.category === "youtube").length;
+  const gifCount = (state.gifs || []).length;
+  const dramaCount = (state.dramas || []).length;
+  setNavBadge($("#badge-gifs"), gifCount);
+  setNavBadge($("#badge-dramas"), dramaCount);
+  setNavBadge($("#group-badge-archives"), ytCount + gifCount + dramaCount);
+}
+
+const SIDEBAR_COLLAPSE_KEY = "medya_sidebar_collapsed_v1";
+
+function loadCollapsedGroupsMap() {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCollapsedGroupsMap(map) {
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function setSidebarGroupCollapsed(groupId, collapsed, persist = true) {
+  const nav = document.querySelector(`.nav-group[data-nav-group="${groupId}"]`);
+  if (!nav) return;
+  nav.classList.toggle("collapsed", Boolean(collapsed));
+  const btn = nav.querySelector(".nav-group-toggle");
+  if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  if (persist) {
+    const map = loadCollapsedGroupsMap();
+    map[groupId] = Boolean(collapsed);
+    saveCollapsedGroupsMap(map);
+  }
+}
+
+function initSidebarGroups() {
+  const map = loadCollapsedGroupsMap();
+  $$(".nav-group[data-nav-group]").forEach((nav) => {
+    const gid = nav.dataset.navGroup;
+    if (map[gid]) setSidebarGroupCollapsed(gid, true, false);
+  });
+  $$("[data-toggle-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = btn.dataset.toggleGroup;
+      const nav = btn.closest(".nav-group");
+      const next = !nav.classList.contains("collapsed");
+      setSidebarGroupCollapsed(gid, next, true);
+    });
+  });
 }
 
 function getAvailableYears() {
@@ -102,6 +164,12 @@ function switchView(view, category = null) {
       match = btnView === "library" && btnCat === state.libraryCategory;
     }
     btn.classList.toggle("active", match);
+    if (match) {
+      const parentGroup = btn.closest(".nav-group");
+      if (parentGroup?.classList.contains("collapsed")) {
+        setSidebarGroupCollapsed(parentGroup.dataset.navGroup, false, true);
+      }
+    }
   });
 
   // Update topbar title
@@ -134,6 +202,9 @@ function switchView(view, category = null) {
   } else if (view === "gifs") {
     titleEl.textContent = "🎞️ GIF Kasası";
     subEl.textContent = "Favori GIF'lerini yerelde sakla, etiketle, tek tıkla kopyala veya indir";
+  } else if (view === "dramas") {
+    titleEl.textContent = "🔥 Drama & Skandal Arşivi";
+    subEl.textContent = "Olayları 6 aşamalı zaman çizelgesi, kanıt ekran görüntüleri ve kaynak linkleriyle takip et";
   } else if (view === "stats") {
     titleEl.textContent = "📊 Yıl Özeti & İstatistikler";
     subEl.textContent = "Aylık tempo, harcanan süreler ve yılın en iyileri";
@@ -154,6 +225,7 @@ function renderCurrentView() {
   else if (state.currentView === "awards") loadAndRenderAwards();
   else if (state.currentView === "youtube") renderYoutubeView();
   else if (state.currentView === "gifs") renderGifsView();
+  else if (state.currentView === "dramas") renderDramasView();
   else if (state.currentView === "stats") renderStats();
   else if (state.currentView === "settings") {
     renderSearchEnginesSettings();
@@ -162,6 +234,8 @@ function renderCurrentView() {
     loadEpisodeSettings();
     loadCoverSettingsAndAudit();
     loadBrowserSettings();
+    loadCloudBackupSettings();
+    loadSystemLogs();
     updateMissingReleaseDatesUi();
   }
 }
@@ -171,6 +245,7 @@ function renderCurrentView() {
 Object.assign(actions, {
   loadEntries,
   loadGifs,
+  loadDramas,
   loadSearchEngines,
   loadEpisodeSettings,
   switchView,
@@ -179,10 +254,12 @@ Object.assign(actions, {
   openEntryModal,
   openYoutubeModal,
   openEpisodesModal,
+  openDramaDetail,
   seedSampleData,
 });
 
 function bindCoreEvents() {
+  initSidebarGroups();
   $$(".sidebar .nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchView(btn.dataset.view, btn.dataset.cat ?? null);
@@ -221,6 +298,9 @@ function bindCoreEvents() {
       closeCalendarEventModal();
       closeYoutubeModal();
       closeGifModal();
+      closeDramaLightbox();
+      closeDramaEventModal();
+      closeDramaModal();
       closeEpisodesModal();
       closeAwardModal();
       closeThemeBuilderModal();
@@ -334,13 +414,17 @@ function bindCoreEvents() {
   document.addEventListener("paste", (ev) => {
     const entryOpen = $("#entryModal").classList.contains("open");
     const gifOpen = $("#gifModal").classList.contains("open");
-    if (!entryOpen && !gifOpen) return;
+    const dramaOpen = $("#dramaModal")?.classList.contains("open");
+    const dramaEvOpen = $("#dramaEventModal")?.classList.contains("open");
+    if (!entryOpen && !gifOpen && !dramaOpen && !dramaEvOpen) return;
     const items = ev.clipboardData?.items || [];
     for (const item of items) {
       if (item.type.startsWith("image/")) {
         const file = item.getAsFile();
         if (file) {
-          if (gifOpen) uploadGifFile(file);
+          if (dramaEvOpen) uploadDramaEventScreenshotFile(file);
+          else if (dramaOpen) uploadDramaCoverFile(file);
+          else if (gifOpen) uploadGifFile(file);
           else uploadCoverFile(file);
         }
         break;
@@ -349,7 +433,34 @@ function bindCoreEvents() {
   });
 }
 
+function bindFrontendErrorLogging() {
+  let reportedCount = 0;
+  const sendClientLog = (message, detail = "") => {
+    if (reportedCount >= 20 || !message) return;
+    reportedCount += 1;
+    try {
+      fetch("/api/logs/client", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ level: "ERROR", message: String(message).slice(0, 400), detail: String(detail).slice(0, 1000) }),
+      }).catch(() => {});
+    } catch {
+      // never loop
+    }
+  };
+  window.addEventListener("error", (ev) => {
+    const loc = ev.filename ? `${ev.filename}:${ev.lineno || 0}` : "";
+    sendClientLog(ev.message || "JS hatası", ev.error?.stack || loc);
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    const reason = ev.reason;
+    const msg = reason?.message || String(reason || "Yakalanmayan Promise hatası");
+    sendClientLog(`Promise hatası: ${msg}`, reason?.stack || "");
+  });
+}
+
 async function init() {
+  bindFrontendErrorLogging();
   bindCoreEvents();
   bindLibraryEvents();
   bindEpisodeEvents();
@@ -360,6 +471,7 @@ async function init() {
   bindSearchEngineEvents();
   bindYoutubeEvents();
   bindGifEvents();
+  bindDramaEvents();
   bindSettingsEvents();
   bindPluginEvents();
 
@@ -367,9 +479,11 @@ async function init() {
     await initPluginsRuntime();
     await loadSearchEngines();
     await loadGifs();
+    await loadDramas();
     await loadEntries();
-    // Optional non-blocking MAL auto-sync on app start (only runs if user enabled it)
+    // Optional non-blocking MAL auto-sync & opt-in cloud auto-backup on app start
     runMalAutoSyncIfEnabled();
+    runAutoCloudBackupIfEnabled();
   } catch (err) {
     toast("Sunucuya bağlanılamadı: " + err.message, "error");
   }

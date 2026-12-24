@@ -11,19 +11,15 @@ Tamamen bilgisayarında yerel olarak çalışır, **ekstra paket kurulumu gerekt
 
 ## Özellikler
 
-<<<<<<< HEAD
-- 6 Ayrı Kategori:  Oyunlar,  Filmler,  Diziler,  Animeler,  Mangalar,  Kitaplar
-- Detaylı Takip (HLTB Tarzı): Durumlar (*Devam Ediyor, Bitirdim, Planlıyorum, Beklemede, Bıraktım*), başlangıç/bitiş tarihleri, otomatik gün hesabı, saat/bölüm/sayfa ilerleme çubuğu, 0–10 puanlama, favoriler ve kişisel notlar.
-- Kapak Görselleri (Online + Offline):
-  - Steam, iTunes, TVMaze, Jikan (Anime/Manga) ve Open Library üzerinden tek tıkla otomatik kapak ve bilgi arama.
-=======
-- **6 Ayrı Kategori:**  Oyunlar,  Filmler,  Diziler,  Animeler,  Mangalar,  Kitaplar
+- **6 Ayrı Kategori:** Oyunlar, Filmler, Diziler, Animeler, Mangalar, Kitaplar
 - **Detaylı Takip (HLTB Tarzı):** Durumlar (*Devam Ediyor, Bitirdim, Planlıyorum, Beklemede, Bıraktım*), başlangıç/bitiş tarihleri, otomatik gün hesabı, saat/bölüm/sayfa ilerleme çubuğu, 0–10 puanlama, favoriler ve kişisel notlar.
 - **Kapak Görselleri (Dikey Öncelikli · Online + Offline):**
-  - Steam dikey kütüphane afişleri + Wikipedia kutu kapakları, Google Books + Open Library, iTunes + Wikipedia afişleri, TVMaze ve Jikan (Anime/Manga) üzerinden dikey (`yükseklik > genişlik`) kapakları öncelikli olarak arar.
->>>>>>> ff46f80 (feat: add MAL sync, WebView2 desktop widget, custom search, vertical covers, episode heatmap, YouTube archive & GIF vault)
+  - Steam dikey kütüphane afişleri (`library_capsule_2x`) + SteamGridDB + Wikipedia kutu kapakları, Google Books + Open Library, iTunes + TMDB, TVMaze, AniList ve Jikan (Anime/Manga) üzerinden dikey (`yükseklik > genişlik`) kapakları öncelikli olarak arar.
   - Seçilen kapaklar otomatik olarak yerel `data/covers/` klasörüne önbelleklenir.
   - PC'den resim seçme, `Ctrl+V` ile görsel yapıştırma veya URL girme desteği; kapak yoksa kategoriye özel otomatik afiş oluşturulur.
+- **MyAnimeList Senkronizasyon & Aktarım (Mihon Tarzı API v2 + API'siz Mod):** Tek tıkla Resmi MAL API v2 OAuth2 (sabit yerel callback portu `127.0.0.1:47829/callback`, 2 yönlü Anime & Manga eşitlemesi), API key'siz kullanıcı adı çekimi ve resmi `.xml` / `.xml.gz` içe & dışa aktarım.
+- **2 Katmanlı Eklenti Sistemi (JSON Kozmetik + Python Özellik):** Kodsuz `.json` temaları + uygulama içi Görsel Tema Oluşturucu (hazır *Sakura Bloom* ve *Cyber Neon/CRT* temalarıyla) ve kanca/API/UI destekli Python eklentileri (hazır *Otomatik Aktivite Günlüğü* eklentisiyle).
+- **Sistem Günlüğü & Hata Teşhisi:** Otomatik gizli veri maskelemeli döngüsel `data/logs/app.log`, Ayarlar'da canlı log görüntüleyici ve tek tık indirilebilir `.txt` hata raporu.
 - **Takvim & Yıllık Aktivite Isı Haritası (GitHub Tarzı):** 53 haftalık yeşil tüketim yoğunluğu ısı haritası (seri & en yoğun gün istatistikleriyle), interaktif aylık takvim, yaklaşan oyun/film/dizi/anime çıkışları için geri sayım hatırlatıcıları (çıkış günü tek tıkla kütüphaneye alma) + otomatik backlog ve bölüm yayın tarihi entegrasyonu.
 - **Bölüm Puanlama & Isı Haritası (SeriesGraph / IMDb Tarzı):** Diziler ve Animeler için sezon/bölüm bazlı renkli puan ısı haritası, ücretsiz kaynaklar (AniList / Jikan / TVMaze) veya opsiyonel **TMDB API Key** ile Türkçe bölüm isimleri, yayın tarihi, süre ve Filler/Recap etiketi çekme + paylaşılabilir **PNG Isı Haritası** indirme.
 - **YouTube Arşivi (16:9 Thumbnail & Zaman Damgaları):** YouTube linki yapıştırınca API key gerekmeden başlık, kanal adı ve HD 16:9 thumbnail'i yerel önbelleğe alma; 0–10 puanlama, etiketler, notlarda tıklanabilir `04:20` zaman damgaları ve Yıl Sonu Tier List / Ödüller desteği.
@@ -38,15 +34,22 @@ Tamamen bilgisayarında yerel olarak çalışır, **ekstra paket kurulumu gerekt
 
 ---
 
-##  Kurulum ve Çalıştırma
+## Kurulum ve Çalıştırma
 
-### Gereksinimler
-- **Python 3.10 veya üzeri** (herhangi bir `pip install` gerekmez, sadece Python standart kütüphanelerini kullanır)
+### 1) Hazır Windows Uygulaması (Python Gerektirmez — Önerilen)
+GitHub **Releases** sayfasından doğrudan indirip çalıştırabilirsiniz:
+- **Kurulum Sihirbazı (`MedyaGunlugu-Setup-Win64.exe`):** Klasik Windows kurulumu (Başlat Menüsü + Masaüstü kısayolu + opsiyonel Windows açılışında Widget). Verileriniz `%LocalAppData%\MedyaGunlugu\data\` altında güvenle saklanır.
+- **Taşınabilir Sürüm (`MedyaGunlugu-Portable-Win64.zip`):** Arşivi herhangi bir klasöre veya USB'ye çıkarıp `MedyaGunlugu.exe` dosyasına çift tıklayın (tüm veriler klasör içindeki `data\` altında taşınır).
 
-### Windows'ta Başlatma
-- **Masaüstü penceresi modu (önerilen):** `Baslat.bat` veya `Baslat_Sessiz.vbs` dosyasına çift tıklayın.
+### 2) Kaynak Koddan Çalıştırma (Python 3.10+)
+- **Masaüstü penceresi modu:** `Baslat.bat` veya `Baslat_Sessiz.vbs` dosyasına çift tıklayın.
 - **Normal tarayıcı sekmesi modu:** `Tarayicida_Ac.bat` dosyasına çift tıklayın.
-- **Masaüstü Widget:** `Widget_Baslat.bat` dosyasına çift tıklayın (eksikse `pywebview` paketini otomatik kurar; kurulamazsa kompakt Edge pencere yedeğiyle açar). Kurulum sonrası sessiz başlatmak için `Widget_Baslat_Sessiz.vbs` kullanabilirsiniz.
+- **Masaüstü Widget:** `Widget_Baslat.bat` dosyasına çift tıklayın.
+- **Kendi Release Paketini Derleme:**
+  ```powershell
+  pip install pywebview pyinstaller
+  .\release\build_release.ps1
+  ```
 
 ### Terminalden Çalıştırma (Windows / macOS / Linux)
 ```bash

@@ -573,16 +573,21 @@ def spawn_webview_oauth_popup(url: str, redirect_uri: str = "") -> bool:
     """Ayrı bir süreçte yerel WebView2 OAuth2 penceresi açar (ana HTTP sunucusunu bloklamaz)."""
     if not has_pywebview():
         return False
-    exe = sys.executable
-    if os.name == "nt":
-        pythonw = Path(exe).with_name("pythonw.exe")
-        if pythonw.is_file():
-            exe = str(pythonw)
-    cmd = [exe, "-m", "backend.launcher", "--oauth-popup", "--url", url]
+    if config.IS_FROZEN:
+        cmd = [sys.executable, "--oauth-popup", "--url", url]
+        run_cwd = str(config.APP_DIR)
+    else:
+        exe = sys.executable
+        if os.name == "nt":
+            pythonw = Path(exe).with_name("pythonw.exe")
+            if pythonw.is_file():
+                exe = str(pythonw)
+        cmd = [exe, "-m", "backend.launcher", "--oauth-popup", "--url", url]
+        run_cwd = str(config.BASE_DIR)
     if redirect_uri:
         cmd.extend(["--redirect-prefix", redirect_uri])
     try:
-        subprocess.Popen(cmd, cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(cmd, cwd=run_cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except Exception:
         return False

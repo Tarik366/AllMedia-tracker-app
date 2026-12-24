@@ -5,9 +5,66 @@
 import {
   CATEGORIES, getPriorityMeta, state, $, $$, esc, todayStr, formatDateTR, formatFlexibleReleaseTR, calcDaysBetween,
   entryYear, formatNumber, getStatusLabel, resolveCoverSrc, renderPosterHtml, healEntryCoverInDom,
-  formatReleaseBadgeHtml, appendReleaseDateNote, toast, api, actions,
+  formatReleaseBadgeHtml, appendReleaseDateNote, parseTagsList, toast, api, actions,
 } from "./core.js";
 import { renderModalSearchStrip } from "./search_engines.js";
+import {
+  loadAdvancedReviewForModal,
+  onModalCategoryChanged,
+  onModalProgressHoursChanged,
+  collectAdvancedReviewPayload,
+  bindAdvancedReviewEvents,
+} from "./advanced_review.js";
+
+const PLATFORM_PRESETS = {
+  game:   ["PC", "Steam", "PS5", "PS4", "Xbox", "Switch", "Epic", "Steam Deck", "Mobil"],
+  movie:  ["Sinema", "Netflix", "Prime", "Disney+", "HBO", "BluTV"],
+  series: ["Netflix", "HBO", "Prime", "Disney+", "Apple TV+", "BluTV"],
+  anime:  [],
+  manga:  [],
+  book:   [],
+};
+
+const GENRE_PRESETS = {
+  game:   ["Aksiyon", "RPG", "Macera", "Simülasyon", "Strateji", "FPS", "Uçuş", "Açık Dünya", "Korku", "Bağımsız", "Yarış", "Dövüş", "Souls-like", "Roguelike"],
+  movie:  ["Aksiyon", "Bilim Kurgu", "Dram", "Gerilim", "Komedi", "Korku", "Fantastik", "Suç", "Animasyon", "Belgesel"],
+  series: ["Dram", "Bilim Kurgu", "Suç", "Gerilim", "Komedi", "Fantastik", "Aksiyon", "Gizem", "Tarih", "Mini Dizi"],
+  anime:  ["Aksiyon", "Fantastik", "Dram", "Komedi", "Bilim Kurgu", "Romantik", "Mecha", "Günlük Yaşam", "Psikolojik", "Gizem"],
+  manga:  ["Seinen", "Shounen", "Aksiyon", "Fantastik", "Dram", "Korku", "Psikolojik", "Romantik", "Komedi", "Bilim Kurgu"],
+  book:   ["Bilim Kurgu", "Fantastik", "Roman", "Klasik", "Tarih", "Felsefe", "Polisiye", "Korku", "Biyografi", "Psikoloji"],
+};
+
+function platformIconFor(platformText, category) {
+  const low = String(platformText || "").toLowerCase();
+  if (!low) return "";
+  if (low.includes("steam deck")) return "🕹️";
+  if (low.includes("steam") || low.includes("pc") || low.includes("epic") || low.includes("gog")) return "💻";
+  if (low.includes("ps5") || low.includes("ps4") || low.includes("ps3") || low.includes("playstation")) return "🎮";
+  if (low.includes("xbox")) return "🟩";
+  if (low.includes("switch") || low.includes("nintendo")) return "🔴";
+  if (low.includes("mobil") || low.includes("android") || low.includes("ios")) return "📱";
+  if (low.includes("sinema") || low.includes("imax")) return "🍿";
+  if (low.includes("netflix") || low.includes("hbo") || low.includes("prime") || low.includes("disney") || low.includes("tv")) return "📺";
+  return (CATEGORIES[category] || CATEGORIES.game).icon;
+}
+
+function renderCardMetaChipsHtml(entry) {
+  const plat = String(entry.platform_meta || "").trim();
+  const genres = parseTagsList(entry.tags || "");
+  if (!plat && !genres.length) return "";
+  const parts = [];
+  if (plat) {
+    parts.push(`<span class="card-plat-chip" title="Platform / Kaynak: ${esc(plat)}">${platformIconFor(plat, entry.category)} ${esc(plat)}</span>`);
+  }
+  const shown = genres.slice(0, 3);
+  for (const g of shown) {
+    parts.push(`<span class="card-genre-chip">${esc(g)}</span>`);
+  }
+  if (genres.length > shown.length) {
+    parts.push(`<span class="card-genre-more" title="${esc(genres.slice(shown.length).join(", "))}">+${genres.length - shown.length}</span>`);
+  }
+  return `<div class="card-meta-chips">${parts.join("")}</div>`;
+}
 
 /* -------------------- Library View -------------------- */
 
@@ -20,7 +77,7 @@ function getFilteredLibraryEntries() {
     if (state.libraryYear !== "all" && entryYear(e) !== state.libraryYear) return false;
     if (state.libraryFavOnly && !e.favorite) return false;
     if (q) {
-      const hay = `${e.title} ${e.notes} ${e.platform_meta}`.toLowerCase();
+      const hay = `${e.title} ${e.notes} ${e.platform_meta} ${e.tags || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -176,6 +233,7 @@ function renderLibrary() {
         </div>
         <div class="card-body">
           <div class="card-title">${esc(e.title)}</div>
+          ${renderCardMetaChipsHtml(e)}
           ${e.status === "planned" ? `<div style="margin-bottom:2px"><span class="prio-badge prio-${e.priority || "medium"}">${prioMeta.icon} ${prioMeta.label}</span></div>` : ""}
           <div class="card-dates">
             <span>📅 ${dateStr}</span>
@@ -380,6 +438,76 @@ function toggleEntryPriorityVisibility() {
   grp.style.display = $("#fStatus").value === "planned" ? "flex" : "none";
 }
 
+function renderModalQuickChips() {
+  const catKey = state.modalCategory || "game";
+  const platWrap = $("#entryPlatformChips");
+  if (platWrap) {
+    const plats = PLATFORM_PRESETS[catKey] || [];
+    const curPlat = ($("#fPlatform")?.value || "").trim().toLowerCase();
+    if (!plats.length) {
+      platWrap.innerHTML = "";
+    } else {
+      platWrap.innerHTML = plats.map((p) => {
+        const active = curPlat === p.toLowerCase();
+        return `<button type="button" class="qt-chip ${active ? "is-picked" : ""}" data-entry-plat="${esc(p)}">${esc(p)}</button>`;
+      }).join("");
+    }
+  }
+
+  const genWrap = $("#entryGenreChips");
+  if (genWrap) {
+    const presets = GENRE_PRESETS[catKey] || [];
+    const pickedSet = new Set(parseTagsList($("#fTags")?.value || "").map((t) => t.toLowerCase()));
+    genWrap.innerHTML = presets.map((g) => {
+      const active = pickedSet.has(g.toLowerCase());
+      return `<button type="button" class="qt-chip ${active ? "is-picked" : ""}" data-entry-genre="${esc(g)}">${active ? "✓ " : "+ "}${esc(g)}</button>`;
+    }).join("");
+  }
+}
+
+async function fetchGenresForModal() {
+  const title = $("#fTitle").value.trim();
+  if (!title) {
+    toast("Tür çekmek için önce bir isim yaz.", "error");
+    $("#fTitle").focus();
+    return;
+  }
+  const btn = $("#btnFetchGenres");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Çekiliyor...";
+  }
+  try {
+    const res = await api("/api/genres/fetch", {
+      method: "POST",
+      body: JSON.stringify({ category: state.modalCategory, title }),
+    });
+    const fetched = Array.isArray(res.genres) ? res.genres : [];
+    if (fetched.length) {
+      const existing = parseTagsList($("#fTags").value);
+      const seen = new Set(existing.map((x) => x.toLowerCase()));
+      for (const g of fetched) {
+        if (!seen.has(g.toLowerCase())) {
+          existing.push(g);
+          seen.add(g.toLowerCase());
+        }
+      }
+      $("#fTags").value = existing.join(", ");
+      renderModalQuickChips();
+      toast(`Türler eklendi: ${fetched.join(", ")}${res.source ? ` (${res.source})` : ""} 🏷️`, "success");
+    } else {
+      toast("Bu eser için internetten tür bulunamadı; aşağıdan seçebilir veya kendin yazabilirsin.", "info");
+    }
+  } catch (err) {
+    toast("Türler çekilemedi: " + err.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🌐 Türleri Çek";
+    }
+  }
+}
+
 function setModalCategory(catKey) {
   state.modalCategory = catKey;
   if (modalExternalId.startsWith("mal:") && !modalExternalId.startsWith(`mal:${catKey}:`)) {
@@ -393,7 +521,9 @@ function setModalCategory(catKey) {
     $("#fProgUnit").value = cat.unit;
   }
   $("#coverPlaceholder .cover-ph-icon").textContent = cat.icon;
+  renderModalQuickChips();
   renderModalSearchStrip();
+  onModalCategoryChanged(catKey);
 }
 
 function updateCoverPreview(url) {
@@ -470,6 +600,7 @@ function openEntryModal(entry = null, defaultCat = null) {
     $("#fTitle").value = entry.title;
     $("#fStatus").value = entry.status;
     $("#fPlatform").value = entry.platform_meta || "";
+    $("#fTags").value = entry.tags || "";
     $("#fReleaseDate").value = entry.release_date || "";
     updateReleaseDatePretty();
     $("#fStartDate").value = entry.start_date || "";
@@ -501,6 +632,8 @@ function openEntryModal(entry = null, defaultCat = null) {
     $("#modalTitle").textContent = "Yeni Kayıt Ekle";
     $("#fId").value = "";
     $("#fStatus").value = "in_progress";
+    $("#fPlatform").value = "";
+    $("#fTags").value = "";
     $("#fReleaseDate").value = "";
     updateReleaseDatePretty();
     $("#fStartDate").value = todayStr();
@@ -526,6 +659,8 @@ function openEntryModal(entry = null, defaultCat = null) {
   }
 
   toggleEntryPriorityVisibility();
+  renderModalQuickChips();
+  loadAdvancedReviewForModal(entry, catKey);
   $("#entryModal").classList.add("open");
   $("#entryModal").setAttribute("aria-hidden", "false");
   renderModalSearchStrip();
@@ -545,6 +680,7 @@ async function saveEntryFromModal(ev) {
     category: state.modalCategory,
     status: $("#fStatus").value,
     platform_meta: $("#fPlatform").value.trim(),
+    tags: $("#fTags").value.trim(),
     release_date: $("#fReleaseDate").value.trim(),
     start_date: $("#fStartDate").value,
     end_date: $("#fEndDate").value,
@@ -557,6 +693,7 @@ async function saveEntryFromModal(ev) {
     synopsis: getCurrentSynopsisValue(),
     cover_url: $("#fCoverUrl").value.trim(),
     priority: modalEntryPriority,
+    review: collectAdvancedReviewPayload(),
     ...(modalExternalId ? { external_id: modalExternalId } : {}),
   };
 
@@ -661,6 +798,10 @@ async function handleOnlineSearch() {
         if (item.platform_meta && !$("#fPlatform").value.trim()) {
           $("#fPlatform").value = item.platform_meta;
         }
+        if (Array.isArray(item.genres) && item.genres.length && !$("#fTags").value.trim()) {
+          $("#fTags").value = item.genres.join(", ");
+        }
+        renderModalQuickChips();
         if (item.progress_total > 0 && !$("#fProgTotal").value) {
           $("#fProgTotal").value = item.progress_total;
         }
@@ -920,7 +1061,33 @@ export function bindLibraryEvents() {
   });
 
   $("#fRating").addEventListener("input", (ev) => updateRatingDisplay(ev.target.value));
+  $("#fProgCurrent")?.addEventListener("input", onModalProgressHoursChanged);
+  bindAdvancedReviewEvents((newRating) => {
+    $("#fRating").value = newRating;
+    updateRatingDisplay(newRating);
+  });
   $("#fTitle").addEventListener("input", renderModalSearchStrip);
+  $("#fPlatform")?.addEventListener("input", renderModalQuickChips);
+  $("#fTags")?.addEventListener("input", renderModalQuickChips);
+  $("#btnFetchGenres")?.addEventListener("click", fetchGenresForModal);
+  $("#entryPlatformChips")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-entry-plat]");
+    if (!btn) return;
+    const val = btn.dataset.entryPlat;
+    $("#fPlatform").value = $("#fPlatform").value.trim().toLowerCase() === val.toLowerCase() ? "" : val;
+    renderModalQuickChips();
+  });
+  $("#entryGenreChips")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-entry-genre]");
+    if (!btn) return;
+    const g = btn.dataset.entryGenre;
+    const list = parseTagsList($("#fTags").value);
+    const idx = list.findIndex((x) => x.toLowerCase() === g.toLowerCase());
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(g);
+    $("#fTags").value = list.join(", ");
+    renderModalQuickChips();
+  });
   $("#fCoverUrl").addEventListener("input", (ev) => updateCoverPreview(ev.target.value.trim()));
   $("#btnClearCover").addEventListener("click", () => {
     $("#fCoverUrl").value = "";

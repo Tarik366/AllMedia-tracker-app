@@ -46,6 +46,8 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             config.COVERS_DIR,
             config.GIFS_DIR,
             config.PLUGINS_USER_DIR,
+            config.LOGS_DIR,
+            config.LOG_FILE,
             config.DB_PATH,
         )
         cls._tmp = Path(tempfile.mkdtemp(prefix="medya_test_"))
@@ -53,8 +55,12 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         config.COVERS_DIR = config.DATA_DIR / "covers"
         config.GIFS_DIR = config.DATA_DIR / "gifs"
         config.PLUGINS_USER_DIR = config.DATA_DIR / "plugins"
+        config.LOGS_DIR = config.DATA_DIR / "logs"
+        config.LOG_FILE = config.LOGS_DIR / "app.log"
         config.DB_PATH = config.DATA_DIR / "media_tracker.db"
         db.init_db()
+        from backend import logger as app_logger
+        app_logger.init_logging()
 
         cls.httpd = AppHTTPServer(("127.0.0.1", 0), AppHandler)
         cls.port = cls.httpd.server_address[1]
@@ -64,8 +70,10 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        from backend import logger as app_logger
         from backend.services import plugins
         plugins.unload_all_plugins()
+        app_logger.close_logger()
         cls.httpd.shutdown()
         cls.httpd.server_close()
         (
@@ -73,6 +81,8 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             config.COVERS_DIR,
             config.GIFS_DIR,
             config.PLUGINS_USER_DIR,
+            config.LOGS_DIR,
+            config.LOG_FILE,
             config.DB_PATH,
         ) = cls._orig_paths
         shutil.rmtree(cls._tmp, ignore_errors=True)
@@ -2287,6 +2297,842 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.req("POST", "/api/plugins/cyber-crt/toggle", {"enabled": False})
         self.assertFalse((config.PLUGINS_USER_DIR / "custom-emerald.json").exists())
         plugins.unload_all_plugins()
+
+    def test_25_logging_system_redaction_filters_and_report(self) -> None:
+        from backend import logger as app_logger
+
+        # 1. Secret redaction scrubs Bearer/Basic tokens, query OAuth codes, API keys and webhooks
+        raw_secret = (
+            "Authorization: Bearer SUPER_SECRET_JWT_123 "
+            "https://127.0.0.1:47829/callback?code=OAUTH_CODE_999&state=STATE_777 "
+            "client_secret=MY_SECRET_ABC tmdb_api_key=TMDB_KEY_555 "
+            "https://discord.com/api/webhooks/12345/abcdefg"
+        )
+        scrubbed = app_logger.redact_secrets(raw_secret)
+        for leak in ("SUPER_SECRET_JWT_123", "OAUTH_CODE_999", "STATE_777", "MY_SECRET_ABC", "TMDB_KEY_555", "abcdefg"):
+            self.assertNotIn(leak, scrubbed)
+
+        # 2. Clear logs -> write INFO/WARNING/ERROR + client frontend error with secret -> verify file & filtering
+        st_clr, _, _ = self.req("POST", "/api/logs/clear")
+        self.assertEqual(st_clr, 200)
+
+        app_logger.info("mal_sync", "Test info entry")
+        app_logger.warning("media", "Test proxy retry warning")
+        st_cli, _, _ = self.req("POST", "/api/logs/client", {
+            "level": "ERROR",
+            "message": "Uncaught TypeError with token=FRONTEND_LEAK_888",
+            "detail": "at library.js:12",
+        })
+        self.assertEqual(st_cli, 200)
+
+        log_file = config.LOGS_DIR / "app.log"
+        self.assertTrue(log_file.is_file())
+        file_txt = log_file.read_text(encoding="utf-8")
+        self.assertNotIn("FRONTEND_LEAK_888", file_txt)
+        self.assertIn("Uncaught TypeError", file_txt)
+
+        # Filter by level=ERROR & category=frontend
+        st_all, _, all_raw = self.req("GET", "/api/logs?level=ALL")
+        self.assertEqual(st_all, 200)
+        all_data = json.loads(all_raw)
+        self.assertGreaterEqual(all_data["error_count"], 1)
+        self.assertGreaterEqual(all_data["warning_count"], 1)
+        self.assertIn("frontend", all_data["categories"])
+
+        st_err, _, err_raw = self.req("GET", "/api/logs?level=ERROR&category=frontend")
+        self.assertEqual(st_err, 200)
+        err_rows = json.loads(err_raw)["entries"]
+        self.assertEqual(len(err_rows), 1)
+        self.assertEqual(err_rows[0]["level"], "ERROR")
+        self.assertEqual(err_rows[0]["category"], "frontend")
+
+        # 3. Diagnostic report download (.txt) works and contains header + scrubbed logs
+        st_dl, ctype_dl, dl_bytes = self.req("GET", "/api/logs/download")
+        self.assertEqual(st_dl, 200)
+        self.assertIn("text/plain", ctype_dl)
+        dl_txt = dl_bytes.decode("utf-8")
+        self.assertIn("Sistem Teşhis ve Hata Raporu", dl_txt)
+        self.assertNotIn("FRONTEND_LEAK_888", dl_txt)
+
+        # 4. Log settings persistence: setting level=ERROR filters out INFO logs
+        st_set, _, set_raw = self.req("PUT", "/api/logs/settings", {
+            "settings": {"enabled": True, "level": "ERROR", "log_http_requests": False}
+        })
+        self.assertEqual(st_set, 200)
+        self.assertEqual(json.loads(set_raw)["settings"]["level"], "ERROR")
+        app_logger.info("test_suppressed", "THIS_INFO_SHOULD_NOT_BE_LOGGED")
+        _, _, after_raw = self.req("GET", "/api/logs?q=THIS_INFO_SHOULD_NOT_BE_LOGGED")
+        self.assertEqual(len(json.loads(after_raw)["entries"]), 0)
+
+        # Restore default INFO level & clean up
+        self.req("PUT", "/api/logs/settings", {"settings": {"enabled": True, "level": "INFO", "log_http_requests": False}})
+
+    def test_26_frozen_exe_paths_and_packaging_specs(self) -> None:
+        import importlib.util
+        import struct
+
+        # 1. /api/health reports version, frozen, portable flags
+        st, _, raw = self.req("GET", "/api/health")
+        self.assertEqual(st, 200)
+        h = json.loads(raw)
+        self.assertEqual(h["version"], config.APP_VERSION)
+        self.assertFalse(h["frozen"])
+        self.assertTrue(h["portable"])
+
+        # 2. resolve_runtime_paths covers Source, Frozen+Portable, and Frozen+Installed modes accurately
+        tmp_root = Path(tempfile.mkdtemp(prefix="medya_frozen_paths_"))
+        try:
+            src_p = config.resolve_runtime_paths(is_frozen=False, source_root=tmp_root)
+            self.assertFalse(src_p["is_frozen"])
+            self.assertTrue(src_p["is_portable"])
+            self.assertEqual(src_p["data_dir"], tmp_root / "data")
+
+            # Frozen + Portable (portable.flag present next to exe)
+            port_dir = tmp_root / "portable_app"
+            port_internal = port_dir / "_internal"
+            port_internal.mkdir(parents=True, exist_ok=True)
+            (port_dir / "portable.flag").write_text("portable=1", encoding="ascii")
+            fake_exe = port_dir / "MedyaGunlugu.exe"
+            p_res = config.resolve_runtime_paths(
+                is_frozen=True,
+                meipass=port_internal,
+                executable=fake_exe,
+                env={"LOCALAPPDATA": str(tmp_root / "localapp")},
+            )
+            self.assertTrue(p_res["is_frozen"])
+            self.assertTrue(p_res["is_portable"])
+            self.assertEqual(p_res["bundle_dir"], port_internal.resolve())
+            self.assertEqual(p_res["data_dir"], port_dir.resolve() / "data")
+
+            # Frozen + Installed (no portable.flag -> writes to LOCALAPPDATA\MedyaGunlugu\data)
+            inst_dir = tmp_root / "program_files_app"
+            inst_internal = inst_dir / "_internal"
+            inst_internal.mkdir(parents=True, exist_ok=True)
+            inst_exe = inst_dir / "MedyaGunlugu.exe"
+            local_app = tmp_root / "localapp"
+            i_res = config.resolve_runtime_paths(
+                is_frozen=True,
+                meipass=inst_internal,
+                executable=inst_exe,
+                env={"LOCALAPPDATA": str(local_app)},
+            )
+            self.assertTrue(i_res["is_frozen"])
+            self.assertFalse(i_res["is_portable"])
+            self.assertEqual(i_res["bundle_dir"], inst_internal.resolve())
+            self.assertEqual(i_res["data_dir"], local_app / "MedyaGunlugu" / "data")
+
+            # 3. Release kit files & zero-dep .ico generator
+            rel_dir = config.BASE_DIR / "release"
+            self.assertTrue((rel_dir / "MedyaGunlugu.spec").is_file())
+            self.assertTrue((rel_dir / "MedyaGunlugu.iss").is_file())
+            self.assertTrue((rel_dir / "build_release.ps1").is_file())
+            self.assertTrue((config.BASE_DIR / ".github" / "workflows" / "release.yml").is_file())
+
+            spec = importlib.util.spec_from_file_location("gen_ico_test", str(rel_dir / "generate_icon.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            ico_out = tmp_root / "test_out.ico"
+            mod.generate_ico(ico_out)
+            ico_bytes = ico_out.read_bytes()
+            reserved, ico_type, count = struct.unpack("<HHH", ico_bytes[:6])
+            self.assertEqual((reserved, ico_type, count), (0, 1, 6))
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+
+    def test_27_opt_in_cloud_backup_all_providers_and_redaction(self) -> None:
+        import urllib.parse
+        from unittest.mock import patch
+        from backend.services import cloud_backup
+
+        def req_allow_err(method: str, path: str, body=None):
+            try:
+                return self.req(method, path, body)
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.headers.get("Content-Type", ""), exc.read()
+
+        # 1. Default OFF & explicit user risk-acceptance gate
+        st, _, raw = self.req("GET", "/api/backup/cloud/settings")
+        self.assertEqual(st, 200)
+        s0 = json.loads(raw)["settings"]
+        self.assertFalse(s0["enabled"])
+        self.assertFalse(s0["risk_accepted"])
+
+        st_blk, _, _ = req_allow_err("POST", "/api/backup/cloud/upload")
+        self.assertEqual(st_blk, 400)
+        st_no_risk, _, _ = req_allow_err("PUT", "/api/backup/cloud/settings", {
+            "settings": {"enabled": True, "risk_accepted": False}
+        })
+        self.assertEqual(st_no_risk, 400)
+        _, _, ar_raw = self.req("POST", "/api/backup/cloud/auto-run")
+        self.assertFalse(json.loads(ar_raw)["ran"])
+
+        # Seed a distinct entry to verify backup & restore round-trip
+        st_ent, _, ent_raw = self.req("POST", "/api/entries", {
+            "title": "Cloud Backup Roundtrip Game",
+            "category": "game",
+            "status": "completed",
+            "rating": 9.5,
+        })
+        self.assertEqual(st_ent, 201)
+        ent_id = json.loads(ent_raw)["entry"]["id"]
+
+        # 2. Provider 1: local_folder (test + upload + rotation + restore)
+        cloud_dir = Path(tempfile.mkdtemp(prefix="medya_cloud_dir_"))
+        try:
+            self.req("PUT", "/api/backup/cloud/settings", {
+                "settings": {
+                    "risk_accepted": True,
+                    "enabled": True,
+                    "provider": "local_folder",
+                    "folder_path": str(cloud_dir),
+                    "keep_last": 2,
+                }
+            })
+            st_t, _, _ = self.req("POST", "/api/backup/cloud/test")
+            self.assertEqual(st_t, 200)
+            st_u, _, u_raw = self.req("POST", "/api/backup/cloud/upload")
+            self.assertEqual(st_u, 200)
+            self.assertTrue((cloud_dir / "medya-gunlugu-latest.json").is_file())
+
+            # Delete entry locally and restore from local_folder backup
+            self.req("DELETE", f"/api/entries/{ent_id}")
+            st_r, _, r_raw = self.req("POST", "/api/backup/cloud/restore", {"mode": "merge"})
+            self.assertEqual(st_r, 200)
+            self.assertGreaterEqual(json.loads(r_raw)["imported"], 1)
+            _, _, all_e = self.req("GET", "/api/entries")
+            self.assertTrue(any(e["title"] == "Cloud Backup Roundtrip Game" for e in json.loads(all_e)["entries"]))
+        finally:
+            shutil.rmtree(cloud_dir, ignore_errors=True)
+
+        # 3. Mock server for WebDAV, GitHub Gist, Custom HTTP & Google Drive OAuth2 + Upload + Restore
+        store: dict[str, bytes] = {}
+        auth_seen: dict[str, str] = {}
+
+        class CloudMockHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_PROPFIND(self):
+                auth_seen["webdav"] = self.headers.get("Authorization", "")
+                self.send_response(207)
+                self.end_headers()
+
+            def do_HEAD(self):
+                auth_seen["custom_head"] = self.headers.get("Authorization", "")
+                self.send_response(200)
+                self.end_headers()
+
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                data = self.rfile.read(length)
+                if self.path.startswith("/webdav/"):
+                    auth_seen["webdav_put"] = self.headers.get("Authorization", "")
+                    store["webdav"] = data
+                elif self.path.startswith("/custom"):
+                    auth_seen["custom_put"] = self.headers.get("Authorization", "")
+                    store["custom"] = data
+                self.send_response(201)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                data = self.rfile.read(length)
+                if self.path == "/gh/gists":
+                    auth_seen["gist"] = self.headers.get("Authorization", "")
+                    parsed = json.loads(data.decode("utf-8"))
+                    content = parsed["files"]["medya-gunlugu-yedek.json"]["content"]
+                    store["gist"] = content.encode("utf-8")
+                    body = json.dumps({"id": "gist_abc_123"}).encode("utf-8")
+                    self.send_response(201)
+                elif self.path == "/google/token":
+                    body = json.dumps({"access_token": "GD_AT_99", "refresh_token": "GD_RT_88", "expires_in": 3600}).encode("utf-8")
+                    self.send_response(200)
+                elif self.path == "/gdrive/files":
+                    body = json.dumps({"id": "gd_folder_1", "name": "Medya Gunlugu Yedekleri"}).encode("utf-8")
+                    self.send_response(200)
+                elif self.path.startswith("/gdrive_upload/files"):
+                    # Extract JSON part from multipart/related body
+                    parts = data.split(b"\r\n\r\n")
+                    if len(parts) >= 3:
+                        raw_part = parts[2].split(b"\r\n--")[0]
+                        store["gdrive"] = raw_part
+                    body = json.dumps({"id": "gd_file_1", "name": "medya-gunlugu-yedek.json"}).encode("utf-8")
+                    self.send_response(200)
+                else:
+                    body = b"{}"
+                    self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PATCH(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                data = self.rfile.read(length)
+                if self.path.startswith("/gh/gists/"):
+                    parsed = json.loads(data.decode("utf-8"))
+                    store["gist"] = parsed["files"]["medya-gunlugu-yedek.json"]["content"].encode("utf-8")
+                    body = json.dumps({"id": "gist_abc_123"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_GET(self):
+                if self.path.startswith("/webdav/"):
+                    body = store.get("webdav", b"{}")
+                    self.send_response(200)
+                elif self.path.startswith("/custom"):
+                    body = store.get("custom", b"{}")
+                    self.send_response(200)
+                elif self.path == "/gh/user":
+                    body = json.dumps({"login": "BackupUser"}).encode("utf-8")
+                    self.send_response(200)
+                elif self.path == "/gh/gists/gist_abc_123":
+                    body = json.dumps({
+                        "id": "gist_abc_123",
+                        "files": {"medya-gunlugu-yedek.json": {"content": store.get("gist", b"{}").decode("utf-8"), "truncated": False}},
+                    }).encode("utf-8")
+                    self.send_response(200)
+                elif self.path.startswith("/gdrive/about"):
+                    body = json.dumps({"user": {"emailAddress": "tester@gmail.com"}}).encode("utf-8")
+                    self.send_response(200)
+                elif self.path.startswith("/gdrive/files/gd_file_1"):
+                    body = store.get("gdrive", b"{}")
+                    self.send_response(200)
+                elif self.path.startswith("/gdrive/files/gd_folder_1"):
+                    body = json.dumps({"id": "gd_folder_1", "trashed": False}).encode("utf-8")
+                    self.send_response(200)
+                elif self.path.startswith("/gdrive/files"):
+                    if "mimeType=" in self.path:
+                        body = json.dumps({"files": [{"id": "gd_folder_1", "name": "Medya Gunlugu Yedekleri"}]}).encode("utf-8")
+                    else:
+                        body = json.dumps({"files": [{"id": "gd_file_1", "name": "medya-gunlugu-yedek.json"}]}).encode("utf-8")
+                    self.send_response(200)
+                else:
+                    body = b"{}"
+                    self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        msrv = AppHTTPServer(("127.0.0.1", 0), CloudMockHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(cloud_backup, "GITHUB_API_BASE", f"http://127.0.0.1:{mp}/gh"), \
+                 patch.object(cloud_backup, "GOOGLE_TOKEN_URL", f"http://127.0.0.1:{mp}/google/token"), \
+                 patch.object(cloud_backup, "GOOGLE_DRIVE_API", f"http://127.0.0.1:{mp}/gdrive"), \
+                 patch.object(cloud_backup, "GOOGLE_DRIVE_UPLOAD_API", f"http://127.0.0.1:{mp}/gdrive_upload"):
+
+                # 3a. WebDAV
+                self.req("PUT", "/api/backup/cloud/settings", {
+                    "settings": {
+                        "risk_accepted": True,
+                        "enabled": True,
+                        "provider": "webdav",
+                        "webdav_url": f"http://127.0.0.1:{mp}/webdav",
+                        "webdav_username": "ncuser",
+                        "webdav_password": "SUPER_WEBDAV_PASS",
+                    }
+                })
+                self.assertEqual(self.req("POST", "/api/backup/cloud/test")[0], 200)
+                self.assertEqual(self.req("POST", "/api/backup/cloud/upload")[0], 200)
+                self.assertIn("Basic ", auth_seen["webdav_put"])
+                self.assertEqual(self.req("POST", "/api/backup/cloud/restore", {"mode": "merge"})[0], 200)
+
+                # 3b. GitHub Secret Gist (creates gist, persists gist_id, restores!)
+                self.req("PUT", "/api/backup/cloud/settings", {
+                    "settings": {"provider": "github_gist", "gist_token": "ghp_SUPER_SECRET_TOKEN", "gist_id": ""}
+                })
+                self.assertEqual(self.req("POST", "/api/backup/cloud/test")[0], 200)
+                st_gu, _, gu_raw = self.req("POST", "/api/backup/cloud/upload")
+                self.assertEqual(st_gu, 200)
+                self.assertEqual(json.loads(gu_raw)["gist_id"], "gist_abc_123")
+                self.assertEqual(self.req("POST", "/api/backup/cloud/restore", {"mode": "merge"})[0], 200)
+
+                # 3c. Custom HTTP Server
+                self.req("PUT", "/api/backup/cloud/settings", {
+                    "settings": {
+                        "provider": "custom_http",
+                        "custom_url": f"http://127.0.0.1:{mp}/custom",
+                        "custom_method": "PUT",
+                        "custom_auth_header": "Bearer CUSTOM_SECRET_KEY",
+                    }
+                })
+                self.assertEqual(self.req("POST", "/api/backup/cloud/test")[0], 200)
+                self.assertEqual(self.req("POST", "/api/backup/cloud/upload")[0], 200)
+                self.assertEqual(auth_seen["custom_put"], "Bearer CUSTOM_SECRET_KEY")
+                self.assertEqual(self.req("POST", "/api/backup/cloud/restore", {"mode": "merge"})[0], 200)
+
+                # 3d. Google Drive OAuth2 + Upload + Restore
+                self.req("PUT", "/api/backup/cloud/settings", {
+                    "settings": {"provider": "gdrive", "gdrive_client_id": "GD_CID_123", "gdrive_client_secret": "GD_SEC_456"}
+                })
+                st_gs, _, gs_raw = self.req("POST", "/api/backup/cloud/gdrive/start", {"open_browser": False})
+                self.assertEqual(st_gs, 200)
+                gd_state = json.loads(gs_raw)["state"]
+                st_gcb, _, gcb_html = self.req("GET", f"/api/backup/cloud/gdrive/callback?code=GD_CODE_1&state={gd_state}")
+                self.assertEqual(st_gcb, 200)
+                self.assertIn("tester@gmail.com", gcb_html.decode("utf-8"))
+                self.assertEqual(self.req("POST", "/api/backup/cloud/test")[0], 200)
+                self.assertEqual(self.req("POST", "/api/backup/cloud/upload")[0], 200)
+                self.assertEqual(self.req("POST", "/api/backup/cloud/restore", {"mode": "merge"})[0], 200)
+
+                # 4. Full JSON export redacts ALL cloud secrets & forces enabled=False!
+                _, _, exp_raw = self.req("GET", "/api/export")
+                exp_cb = json.loads(exp_raw)["settings"]["cloud_backup_settings"]
+                self.assertFalse(exp_cb["enabled"])
+                for sk in ("gdrive_client_id", "gdrive_client_secret", "gdrive_access_token", "gdrive_refresh_token", "webdav_password", "gist_token", "custom_auth_header"):
+                    self.assertEqual(exp_cb[sk], "", f"Secret {sk} leaked in backup export!")
+
+                # 5. Clear secrets disables feature cleanly
+                self.req("PUT", "/api/backup/cloud/settings", {"settings": {"clear_secrets": True}})
+                _, _, fin_raw = self.req("GET", "/api/backup/cloud/settings")
+                self.assertFalse(json.loads(fin_raw)["settings"]["enabled"])
+        finally:
+            msrv.shutdown()
+            msrv.server_close()
+
+    def test_28_drama_scandal_tracker(self) -> None:
+        # 1. Create a YouTube apology video entry to link via related_entry_id
+        st_yt, _, yt_raw = self.req(
+            "POST",
+            "/api/entries",
+            {
+                "title": "Kanal X — 40 Dakikalık Özür Videosu",
+                "category": "youtube",
+                "status": "completed",
+                "platform_meta": "Kanal X",
+                "source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "rating": 2.5,
+            },
+        )
+        self.assertEqual(st_yt, 201)
+        yt_id = json.loads(yt_raw)["entry"]["id"]
+
+        # 2. Create a Drama dossier
+        st_d, _, d_raw = self.req(
+            "POST",
+            "/api/dramas",
+            {
+                "title": "Kanal X Sponsorluk Skandalı",
+                "summary": "Gizli sponsorluk iddiası sonrası büyüyen tartışma.",
+                "platform": "youtube",
+                "parties": "Kanal X, Eleştirmen Y",
+                "status": "ongoing",
+                "severity": 4,
+                "start_date": "2026-06-10",
+                "tags": "YouTube, Sponsor, Özür",
+                "favorite": True,
+            },
+        )
+        self.assertEqual(st_d, 201)
+        drama_id = json.loads(d_raw)["drama"]["id"]
+
+        # 3. Add timeline events across stages (including multi-sources, unsafe URL filtering, screenshots & linked YouTube video)
+        st_e1, _, e1_raw = self.req(
+            "POST",
+            f"/api/dramas/{drama_id}/events",
+            {
+                "stage": "origin",
+                "title": "İfşa videosu yayınlandı",
+                "event_date": "2026-06-10",
+                "description": "Eleştirmen Y belgeleri paylaştı.",
+                "sources": [
+                    {"label": "İfşa Videosu", "url": "https://www.youtube.com/watch?v=abc123"},
+                    {"label": "XSS denemesi", "url": "javascript:alert(1)"},
+                ],
+                "screenshots": [
+                    {"url": "/api/covers/test_proof_1.jpg", "caption": "Silinen tweet"},
+                    {"url": "https://example.com/proof2.png", "caption": "Sözleşme ekran görüntüsü"},
+                ],
+            },
+        )
+        self.assertEqual(st_e1, 201)
+        ev1 = json.loads(e1_raw)["event"]
+        self.assertEqual(len(ev1["sources"]), 1)  # javascript: URL stripped!
+        self.assertEqual(len(ev1["screenshots"]), 2)
+
+        st_e2, _, e2_raw = self.req(
+            "POST",
+            f"/api/dramas/{drama_id}/events",
+            {
+                "stage": "response",
+                "title": "Özür videosu geldi",
+                "event_date": "2026-06-14",
+                "description": "04:20 kısmında iddiaları reddetti.",
+                "related_entry_id": yt_id,
+                "sources": [{"label": "YouTube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}],
+            },
+        )
+        self.assertEqual(st_e2, 201)
+        ev2 = json.loads(e2_raw)["event"]
+        self.assertEqual(ev2["related_entry_id"], yt_id)
+        self.assertEqual(ev2["related_entry"]["title"], "Kanal X — 40 Dakikalık Özür Videosu")
+
+        # Side development + two conclusions (latest must win in highlighted box)
+        self.assertEqual(
+            self.req("POST", f"/api/dramas/{drama_id}/events", {
+                "stage": "side_dev",
+                "title": "Sponsor marka anlaşmayı askıya aldı",
+                "event_date": "2026-06-16",
+            })[0],
+            201,
+        )
+        self.assertEqual(
+            self.req("POST", f"/api/dramas/{drama_id}/events", {
+                "stage": "conclusion",
+                "title": "İlk kapanış açıklaması",
+                "event_date": "2026-06-18",
+                "description": "Geçici ara verdiğini duyurdu.",
+            })[0],
+            201,
+        )
+        st_c2, _, c2_raw = self.req(
+            "POST",
+            f"/api/dramas/{drama_id}/events",
+            {
+                "stage": "conclusion",
+                "title": "Resmi geri adım ve bağış",
+                "event_date": "2026-06-25",
+                "description": "Tüm gelir bağışlandı ve olay kapandı.",
+            },
+        )
+        self.assertEqual(st_c2, 201)
+        c2_id = json.loads(c2_raw)["event"]["id"]
+
+        # 4. Verify detail endpoint: stage_counts, latest_conclusion, related_entry, chronological order
+        st_det, _, det_raw = self.req("GET", f"/api/dramas/{drama_id}")
+        self.assertEqual(st_det, 200)
+        det = json.loads(det_raw)
+        self.assertEqual(det["drama"]["end_date"], "2026-06-18")  # auto-filled on first conclusion
+        self.assertEqual(det["stage_counts"]["origin"], 1)
+        self.assertEqual(det["stage_counts"]["response"], 1)
+        self.assertEqual(det["stage_counts"]["conclusion"], 2)
+        self.assertEqual(det["stage_counts"]["side_dev"], 1)
+        self.assertEqual(det["drama"]["filled_core_stages"], 3)
+        self.assertEqual(det["latest_conclusion"]["id"], c2_id)
+        self.assertEqual(det["latest_conclusion"]["title"], "Resmi geri adım ve bağış")
+        self.assertEqual(len(det["events"]), 5)
+
+        # 5. Update drama status + event
+        self.assertEqual(self.req("PUT", f"/api/dramas/{drama_id}", {"status": "resolved", "severity": 5})[0], 200)
+        self.assertEqual(self.req("PUT", f"/api/drama-events/{ev1['id']}", {"title": "İfşa videosu yayınlandı (Güncel)"})[0], 200)
+
+        # 6. Markdown export
+        st_md, _, md_raw = self.req("GET", f"/api/dramas/{drama_id}/export-markdown?format=json")
+        self.assertEqual(st_md, 200)
+        md_res = json.loads(md_raw)
+        self.assertIn("Kanal X Sponsorluk Skandalı", md_res["markdown"])
+        self.assertIn("Olay Nasıl Sonuçlandı?", md_res["markdown"])
+        self.assertIn("Resmi geri adım ve bağış", md_res["markdown"])
+        self.assertIn("Kanal X — 40 Dakikalık Özür Videosu", md_res["markdown"])
+
+        # 7. Calendar heatmap integration (drama_days)
+        st_cal, _, cal_raw = self.req("GET", "/api/calendar?year=2026")
+        self.assertEqual(st_cal, 200)
+        cal_data = json.loads(cal_raw)
+        self.assertIn("2026-06-10", cal_data["drama_days"])
+        self.assertIn("2026-06-25", cal_data["drama_days"])
+        self.assertEqual(cal_data["drama_days"]["2026-06-25"][0]["drama_id"], drama_id)
+
+        # 8. Awards & Tier List accept "drama:<id>" references cleanly
+        drama_ref = f"drama:{drama_id}"
+        st_aw, _, _ = self.req(
+            "PUT",
+            "/api/awards",
+            {
+                "list_key": "year:2026",
+                "title": "2026 Ödülleri",
+                "awards": [{"id": "aw_dr", "title": "Yılın Draması", "icon": "🔥", "winner_id": drama_ref, "nominee_ids": [yt_id]}],
+            },
+        )
+        self.assertEqual(st_aw, 200)
+        _, _, aw_get = self.req("GET", "/api/awards?key=year:2026")
+        self.assertEqual(json.loads(aw_get)["awards"][0]["winner_id"], drama_ref)
+
+        st_tl, _, _ = self.req(
+            "PUT",
+            "/api/tierlist",
+            {"list_key": "2026:drama:all", "title": "2026 Drama Tier List", "placements": {"S": [drama_ref]}},
+        )
+        self.assertEqual(st_tl, 200)
+
+        # 9. Full JSON Export v7 + Replace Import preserves dramas, events, related_entry_id & remaps drama:<id>
+        st_ex, _, ex_raw = self.req("GET", "/api/export")
+        self.assertEqual(st_ex, 200)
+        bundle = json.loads(ex_raw)
+        self.assertEqual(bundle["version"], 7)
+        self.assertGreaterEqual(len(bundle["dramas"]), 1)
+        self.assertGreaterEqual(len(bundle["drama_events"]), 5)
+
+        st_imp, _, imp_raw = self.req("POST", "/api/import", {"mode": "replace", "data": bundle})
+        self.assertEqual(st_imp, 200)
+        self.assertGreaterEqual(json.loads(imp_raw)["imported_dramas"], 1)
+
+        _, _, list_after = self.req("GET", "/api/dramas")
+        dramas_after = json.loads(list_after)["dramas"]
+        found_after = [d for d in dramas_after if d["title"] == "Kanal X Sponsorluk Skandalı"]
+        self.assertEqual(len(found_after), 1)
+        new_did = found_after[0]["id"]
+        _, _, det_after_raw = self.req("GET", f"/api/dramas/{new_did}")
+        det_after = json.loads(det_after_raw)
+        self.assertEqual(len(det_after["events"]), 5)
+        linked_after = [e for e in det_after["events"] if e["stage"] == "response"][0]
+        self.assertIsNotNone(linked_after["related_entry"])
+        self.assertEqual(linked_after["related_entry"]["title"], "Kanal X — 40 Dakikalık Özür Videosu")
+
+        # Awards & Tierlist drama:<id> remapped cleanly to new_did
+        _, _, aw_after = self.req("GET", "/api/awards?key=year:2026")
+        self.assertEqual(json.loads(aw_after)["awards"][0]["winner_id"], f"drama:{new_did}")
+        _, _, tl_after = self.req("GET", "/api/tierlist?key=2026:drama:all")
+        self.assertEqual(json.loads(tl_after)["placements"]["S"], [f"drama:{new_did}"])
+
+        # 10. Delete single event + cascade delete drama
+        del_ev_id = det_after["events"][0]["id"]
+        self.assertEqual(self.req("DELETE", f"/api/drama-events/{del_ev_id}")[0], 200)
+        self.assertEqual(self.req("DELETE", f"/api/dramas/{new_did}")[0], 200)
+        with self.assertRaises(urllib.error.HTTPError) as ctx404:
+            self.req("GET", f"/api/dramas/{new_did}")
+        self.assertEqual(ctx404.exception.code, 404)
+
+    def test_29_genres_normalization_fetch_endpoint_and_card_meta(self) -> None:
+        from backend.services import search as search_svc
+
+        # 1. Turkish genre normalizer + deduplication + utility skipping
+        norm = search_svc.normalize_genres([
+            {"description": "Action"},
+            {"description": "Simulation"},
+            {"description": "Early Access"},
+            "Action",
+            "Role-Playing",
+            "Flight",
+        ])
+        self.assertEqual(norm, ["Aksiyon", "Simülasyon", "RPG", "Uçuş"])
+
+        # 2. Mocked POST /api/genres/fetch
+        with unittest.mock.patch.object(
+            search_svc,
+            "search_online_media",
+            return_value=[
+                {"title": "Ace Combat 8", "genres": ["Aksiyon", "Simülasyon", "Uçuş"], "release_source": "Steam"}
+            ],
+        ):
+            st, _, raw = self.req("POST", "/api/genres/fetch", {"category": "game", "title": "Ace Combat 8"})
+            self.assertEqual(st, 200)
+            body = json.loads(raw)
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["genres"], ["Aksiyon", "Simülasyon", "Uçuş"])
+            self.assertEqual(body["tags"], "Aksiyon, Simülasyon, Uçuş")
+            self.assertEqual(body["source"], "Steam")
+
+        # 3. Entry create/update stores both platform_meta and tags cleanly
+        st_c, _, c_raw = self.req(
+            "POST",
+            "/api/entries",
+            {
+                "title": "Ace Combat 8: Wings of Theve",
+                "category": "game",
+                "status": "completed",
+                "platform_meta": "PS5",
+                "tags": "Aksiyon, Simülasyon, Uçuş",
+                "rating": 9.5,
+            },
+        )
+        self.assertEqual(st_c, 201)
+        ent = json.loads(c_raw)["entry"]
+        self.assertEqual(ent["platform_meta"], "PS5")
+        self.assertEqual(ent["tags"], "Aksiyon, Simülasyon, Uçuş")
+        self.assertEqual(self.req("DELETE", f"/api/entries/{ent['id']}")[0], 200)
+
+    def test_30_advanced_review_and_hltb(self) -> None:
+        from backend.services import hltb as hltb_svc
+
+        # 1. HLTB parser converts seconds -> hours and prioritizes exact title match
+        sample_hltb = {
+            "data": [
+                {"game_id": 99999, "game_name": "Elden Ring: Shadow of the Erdtree", "comp_main": 93600, "comp_plus": 133200, "comp_100": 180000, "release_world": 2024},
+                {"game_id": 68151, "game_name": "Elden Ring", "comp_main": 214200, "comp_plus": 360000, "comp_100": 482400, "release_world": 2022},
+            ]
+        }
+        parsed = hltb_svc.parse_hltb_rows(sample_hltb, "Elden Ring")
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["game_name"], "Elden Ring")
+        self.assertEqual(parsed[0]["main_hours"], 59.5)
+        self.assertEqual(parsed[0]["main_extra_hours"], 100.0)
+        self.assertEqual(parsed[0]["completionist_hours"], 134.0)
+        self.assertEqual(parsed[0]["hltb_url"], "https://howlongtobeat.com/game/68151")
+
+        # 2. Mocked POST /api/hltb/fetch success + graceful failure fallback
+        with unittest.mock.patch.object(hltb_svc, "_discover_hltb_endpoint_and_token", return_value=("/api/search", "tok")), \
+             unittest.mock.patch.object(hltb_svc, "_http_post_json", return_value=sample_hltb):
+            st_h, _, h_raw = self.req("POST", "/api/hltb/fetch", {"title": "Elden Ring"})
+            self.assertEqual(st_h, 200)
+            h_res = json.loads(h_raw)
+            self.assertTrue(h_res["found"])
+            self.assertEqual(h_res["best"]["hltb_id"], 68151)
+
+        with unittest.mock.patch.object(hltb_svc, "_discover_hltb_endpoint_and_token", return_value=("/api/search", "")), \
+             unittest.mock.patch.object(hltb_svc, "_http_post_json", side_effect=OSError("offline")):
+            st_hf, _, hf_raw = self.req("POST", "/api/hltb/fetch", {"title": "Unknown Game"})
+            self.assertEqual(st_hf, 200)
+            self.assertFalse(json.loads(hf_raw)["found"])
+
+        # 3. Entry create/update persists full advanced review & strips unsafe OST URLs
+        adv_review = {
+            "hltb": {
+                "main_hours": 59.5,
+                "main_extra_hours": 100.0,
+                "completionist_hours": 134.0,
+                "playstyle": "main_extra",
+                "game_name": "Elden Ring",
+                "hltb_id": 68151,
+                "hltb_url": "https://howlongtobeat.com/game/68151",
+                "source": "HowLongToBeat",
+            },
+            "sub_ratings": {
+                "gameplay": 9.5,
+                "visuals": 9.5,
+                "art_style": 10.0,
+                "music": 9.5,
+                "bosses": 9.5,
+            },
+            "play_profile": {
+                "difficulty": "Tek Zorluk (Souls)",
+                "completion_type": "%100 / Platin",
+                "dlc_included": True,
+                "dlc_note": "Shadow of the Erdtree",
+            },
+            "custom_criteria": [
+                {"id": "cc_coop", "icon": "🤝", "label": "Co-op & Replay", "score": 9.0}
+            ],
+            "structure_mode": "bosses",
+            "highlights": [
+                {
+                    "id": "hl_malenia",
+                    "kind": "boss",
+                    "name": "Malenia, Blade of Miquella",
+                    "rating": 10.0,
+                    "difficulty": "Çok Zor",
+                    "attempts": 42,
+                    "favorite": True,
+                    "comment": "İkinci fazı ve atmosferi unutulmaz.",
+                }
+            ],
+            "soundtracks": [
+                {
+                    "id": "ost_1",
+                    "title": "The Final Battle",
+                    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "note": "Ana tema girince tüyler diken diken.",
+                    "favorite": True,
+                },
+                {
+                    "id": "ost_bad",
+                    "title": "Bad Link Track",
+                    "url": "javascript:alert(1)",
+                    "note": "",
+                    "favorite": False,
+                },
+            ],
+        }
+        st_e, _, e_raw = self.req(
+            "POST",
+            "/api/entries",
+            {
+                "title": "Elden Ring Advanced Test",
+                "category": "game",
+                "status": "completed",
+                "progress_current": 112,
+                "progress_total": 100,
+                "rating": 9.5,
+                "review": adv_review,
+            },
+        )
+        self.assertEqual(st_e, 201)
+        ent = json.loads(e_raw)["entry"]
+        rev = ent["review"]
+        self.assertEqual(rev["hltb"]["main_extra_hours"], 100.0)
+        self.assertEqual(rev["sub_ratings"]["art_style"], 10.0)
+        self.assertEqual(rev["highlights"][0]["attempts"], 42)
+        self.assertEqual(rev["soundtracks"][0]["url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(rev["soundtracks"][1]["url"], "")  # javascript: stripped!
+
+        # 4. Full JSON Backup Export & Replace Import preserves advanced review data
+        _, _, ex_raw = self.req("GET", "/api/export")
+        bundle = json.loads(ex_raw)
+        self.assertEqual(self.req("POST", "/api/import", {"mode": "replace", "data": bundle})[0], 200)
+        _, _, list_raw = self.req("GET", "/api/entries")
+        found = [x for x in json.loads(list_raw)["entries"] if x["title"] == "Elden Ring Advanced Test"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["review"]["hltb"]["hltb_id"], 68151)
+        self.assertEqual(found[0]["review"]["play_profile"]["difficulty"], "Tek Zorluk (Souls)")
+        self.assertTrue(found[0]["review"]["play_profile"]["dlc_included"])
+        self.assertEqual(found[0]["review"]["custom_criteria"][0]["label"], "Co-op & Replay")
+        self.assertEqual(found[0]["review"]["highlights"][0]["name"], "Malenia, Blade of Miquella")
+        self.assertEqual(found[0]["review"]["soundtracks"][0]["title"], "The Final Battle")
+        self.assertEqual(self.req("DELETE", f"/api/entries/{found[0]['id']}")[0], 200)
+
+        # 5. Anime Episode favorite, per-episode sub-ratings, tags, spoiler & OP/ED/OST persistence + backup
+        st_an, _, an_raw = self.req(
+            "POST",
+            "/api/entries",
+            {
+                "title": "Frieren Episode Studio Test",
+                "category": "anime",
+                "status": "completed",
+                "review": {
+                    "soundtracks": [
+                        {"id": "op1", "kind": "op", "title": "Yuusha — YOASOBI", "url": "https://youtu.be/OIBODIPC_8Y", "note": "OP 1", "favorite": True}
+                    ]
+                },
+            },
+        )
+        self.assertEqual(st_an, 201)
+        an_id = json.loads(an_raw)["entry"]["id"]
+
+        st_ep, _, ep_raw = self.req(
+            "PUT",
+            f"/api/entries/{an_id}/episodes/upsert",
+            {
+                "season": 1,
+                "episode_number": 9,
+                "title": "Aura the Guillotine",
+                "rating": 9.5,
+                "watched": True,
+                "is_favorite": True,
+                "sub_ratings": {"story": 9.5, "animation": 10.0, "music": 9.5, "emotion": 9.5},
+                "tags": "İkonik Sahne, Aksiyon",
+                "is_spoiler": True,
+                "note": "Frieren'in mana gizleme hamlesi!",
+            },
+        )
+        self.assertEqual(st_ep, 200)
+        ep9 = json.loads(ep_raw)["episodes"][0]
+        self.assertTrue(ep9["is_favorite"])
+        self.assertTrue(ep9["is_spoiler"])
+        self.assertEqual(ep9["sub_ratings"]["animation"], 10.0)
+        self.assertEqual(ep9["tags"], "İkonik Sahne, Aksiyon")
+
+        # Backup & restore preserves new episode fields & Anime OP/ED/OST
+        _, _, ex2_raw = self.req("GET", "/api/export")
+        self.assertEqual(self.req("POST", "/api/import", {"mode": "replace", "data": json.loads(ex2_raw)})[0], 200)
+        _, _, list2_raw = self.req("GET", "/api/entries")
+        an_after = [x for x in json.loads(list2_raw)["entries"] if x["title"] == "Frieren Episode Studio Test"][0]
+        self.assertEqual(an_after["review"]["soundtracks"][0]["kind"], "op")
+        _, _, eps_after_raw = self.req("GET", f"/api/entries/{an_after['id']}/episodes")
+        ep9_after = json.loads(eps_after_raw)["episodes"][0]
+        self.assertTrue(ep9_after["is_favorite"])
+        self.assertTrue(ep9_after["is_spoiler"])
+        self.assertEqual(ep9_after["sub_ratings"]["story"], 9.5)
+        self.assertEqual(ep9_after["tags"], "İkonik Sahne, Aksiyon")
+        self.assertEqual(self.req("DELETE", f"/api/entries/{an_after['id']}")[0], 200)
 
 
 if __name__ == "__main__":

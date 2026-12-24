@@ -5,12 +5,54 @@
 import {
   CATEGORIES, state, $, $$, esc, formatDateTR, formatNumber,
   resolveCoverSrc, renderPosterHtml, loadImageForCanvas, drawRoundedRect,
-  toast, api, actions,
+  parseTagsList, openExternalUrlRaw, toast, api, actions,
 } from "./core.js";
 
 /* -------------------- Episode Rating & SeriesGraph Heatmap -------------------- */
 
 const EP_QUICK_SCORES = [0, 3, 5, 6, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+
+const EP_SUB_CRITERIA = {
+  anime: [
+    { key: "story",     icon: "📖", label: "Hikaye & Akış" },
+    { key: "animation", icon: "✨", label: "Animasyon" },
+    { key: "music",     icon: "🎵", label: "Müzik & Atmosfer" },
+    { key: "emotion",   icon: "🔥", label: "Duygu / Aksiyon" },
+  ],
+  series: [
+    { key: "story",   icon: "📖", label: "Senaryo" },
+    { key: "acting",  icon: "🎭", label: "Oyunculuk" },
+    { key: "visuals", icon: "🎥", label: "Görsellik & Yönetim" },
+    { key: "pacing",  icon: "⚡", label: "Tempo & Gerilim" },
+  ],
+};
+
+const OST_KIND_META = {
+  op:     { icon: "🎬", label: "OP" },
+  ed:     { icon: "🌙", label: "ED" },
+  ost:    { icon: "🎵", label: "OST" },
+  insert: { icon: "✨", label: "Insert" },
+  theme:  { icon: "🎼", label: "Tema" },
+};
+
+let epModalTab = "episodes"; // episodes | ost
+let epDraftSubRatings = {};
+let epSubDrawerOpen = false;
+let epOstEditingId = null;
+
+function getEpSubCriteria() {
+  return state.epEntry?.category === "anime" ? EP_SUB_CRITERIA.anime : EP_SUB_CRITERIA.series;
+}
+
+function epScoreColor(val) {
+  const n = Number(val) || 0;
+  if (n >= 9) return "#38bdf8";
+  if (n >= 8) return "#10b981";
+  if (n >= 7) return "#eab308";
+  if (n >= 5.5) return "#f97316";
+  if (n > 0) return "#ef4444";
+  return "#64748b";
+}
 
 function epTierInfo(rating, watched) {
   const r = Number(rating) || 0;
@@ -35,6 +77,9 @@ async function openEpisodesModal(entryId) {
     state.epList = data.episodes || [];
     state.epStats = data.stats || null;
     state.epSelectedKey = null;
+    epModalTab = "episodes";
+    epSubDrawerOpen = false;
+    epOstEditingId = null;
 
     // Sync fetch option defaults from saved settings
     $("#epOptTitles").checked = state.epSettings.fetch_titles !== false;
@@ -57,7 +102,9 @@ async function openEpisodesModal(entryId) {
       : 12;
     $("#epAddCount").value = String(defaultCount);
 
+    setEpModalTab("episodes");
     renderEpisodesModal();
+    renderEpOstPane();
     $("#episodesModal").classList.add("open");
     $("#episodesModal").setAttribute("aria-hidden", "false");
   } catch (err) {
@@ -71,13 +118,55 @@ function closeEpisodesModal() {
   state.epSelectedKey = null;
 }
 
+function setEpModalTab(tab) {
+  epModalTab = tab === "ost" ? "ost" : "episodes";
+  $$("#epModalTabs [data-ep-mtab]").forEach((b) => b.classList.toggle("active", b.dataset.epMtab === epModalTab));
+  const mainP = $("#epMainPane");
+  const ostP = $("#epOstPane");
+  if (mainP) mainP.style.display = epModalTab === "episodes" ? "flex" : "none";
+  if (ostP) ostP.style.display = epModalTab === "ost" ? "flex" : "none";
+  if (epModalTab === "ost") renderEpOstPane();
+}
+
+function getEntrySoundtracks() {
+  const rev = state.epEntry?.review;
+  return (rev && Array.isArray(rev.soundtracks)) ? rev.soundtracks : [];
+}
+
+function updateEpOstBadge() {
+  const cnt = getEntrySoundtracks().length;
+  const b = $("#epOstTabBadge");
+  if (b) {
+    b.textContent = cnt > 0 ? String(cnt) : "";
+    b.style.display = cnt > 0 ? "inline-flex" : "none";
+  }
+}
+
 function renderEpisodesModal() {
   const entry = state.epEntry;
   const eps = state.epList;
   const st = state.epStats || { total: 0, watched: 0, rated: 0, avg_rating: 0, best_episode: null, worst_episode: null };
+  updateEpOstBadge();
 
   // View toggle buttons
   $$("[data-ep-view]").forEach((b) => b.classList.toggle("active", b.dataset.epView === state.epViewMode));
+
+  // Favorite Episodes Shelf
+  const favEps = eps.filter((e) => e.is_favorite);
+  const favShelf = $("#epFavShelf");
+  if (favShelf) {
+    if (favEps.length) {
+      favShelf.style.display = "flex";
+      favShelf.innerHTML = `<span class="adv-fav-shelf-lbl">🏆 En Sevdiğim Bölümler:</span>` +
+        favEps.map((e) => `
+          <button type="button" class="adv-fav-pill clickable" data-jump-fav-ep="${epKey(e)}" title="${esc(e.title || "")}">
+            ★ S${e.season}B${e.episode_number}${e.title ? ` · ${esc(e.title.slice(0, 26))}` : ""}${e.rating > 0 ? ` (${formatNumber(e.rating)})` : ""}
+          </button>`).join("");
+    } else {
+      favShelf.style.display = "none";
+      favShelf.innerHTML = "";
+    }
+  }
 
   // Stats Strip
   const best = st.best_episode;
@@ -155,18 +244,21 @@ function renderEpisodesModal() {
         const metaParts = [
           `S${ep.season} B${ep.episode_number}`,
           ep.title || "",
+          ep.is_favorite ? "★ En Sevdiğim Bölüm" : "",
+          ep.tags ? `🏷️ ${ep.tags}` : "",
           ep.air_date ? `📅 ${formatDateTR(ep.air_date)}` : "",
           ep.runtime > 0 ? `⏱️ ${ep.runtime} dk` : "",
           ep.is_filler ? "⚠️ Filler" : (ep.is_recap ? "🔁 Recap" : ""),
           ep.rating > 0 ? `★ ${formatNumber(ep.rating)}` : "",
         ].filter(Boolean);
-        const tip = metaParts.join(" · ") + (ep.note ? `\n“${ep.note}”` : "");
+        const tip = metaParts.join(" · ") + (ep.note && !ep.is_spoiler ? `\n“${ep.note}”` : (ep.is_spoiler ? "\n🙈 (Spoiler notu)" : ""));
         const flagHtml = ep.is_filler
           ? `<span class="ep-tile-flag filler">F</span>`
           : (ep.is_recap ? `<span class="ep-tile-flag recap">R</span>` : "");
         return `
-          <button type="button" class="ep-tile ${info.cls} ${sel}" data-select-ep="${key}" title="${esc(tip)}">
+          <button type="button" class="ep-tile ${info.cls} ${sel} ${ep.is_favorite ? "is-fav-ep" : ""}" data-select-ep="${key}" title="${esc(tip)}">
             ${flagHtml}
+            ${ep.is_favorite ? `<span class="ep-tile-fav-star">★</span>` : ""}
             ${ep.note ? `<span class="ep-tile-note-dot"></span>` : ""}
             <span class="ep-tile-num">B${ep.episode_number}</span>
             <span class="ep-tile-score">${scoreTxt}</span>
@@ -177,19 +269,29 @@ function renderEpisodesModal() {
         const info = epTierInfo(ep.rating, ep.watched);
         const key = epKey(ep);
         const sel = state.epSelectedKey === key ? "selected" : "";
+        const epTagList = parseTagsList(ep.tags || "");
+        const subVals = Object.values(ep.sub_ratings || {}).filter((v) => Number(v) > 0);
         const metaTags = [
+          ep.is_favorite ? `<span class="ep-tag-fav">★ En Sevdiğim</span>` : "",
+          ...epTagList.map((t) => `<span class="ep-tag-custom">#${esc(t)}</span>`),
+          subVals.length ? `<span class="ep-tag-sub">🎨 ${subVals.length} alt puan</span>` : "",
           ep.air_date ? `<span>📅 ${formatDateTR(ep.air_date)}</span>` : "",
           ep.runtime > 0 ? `<span>⏱️ ${ep.runtime} dk</span>` : "",
           ep.is_filler ? `<span class="ep-tag-filler">⚠️ Filler</span>` : "",
           ep.is_recap ? `<span class="ep-tag-recap">🔁 Recap</span>` : "",
         ].filter(Boolean).join("");
+        const noteHtml = ep.note
+          ? (ep.is_spoiler
+            ? `<div class="ep-list-note is-spoiler" data-reveal-spoiler="1" title="Spoiler notunu görmek için tıkla">🙈 <span class="spoiler-blur">${esc(ep.note)}</span></div>`
+            : `<div class="ep-list-note">“${esc(ep.note)}”</div>`)
+          : "";
         return `
-          <div class="ep-list-row ${sel}" data-select-ep="${key}">
+          <div class="ep-list-row ${sel} ${ep.is_favorite ? "is-fav-ep" : ""}" data-select-ep="${key}">
             <span class="ep-list-score-pill ${info.cls}">${ep.rating > 0 ? formatNumber(ep.rating) : (ep.watched ? "✓" : "—")}</span>
             <div class="ep-list-info">
-              <div class="ep-list-title"><strong>B${ep.episode_number}</strong>${ep.title ? ` · ${esc(ep.title)}` : ""}</div>
+              <div class="ep-list-title">${ep.is_favorite ? "<span style='color:#facc15'>★</span> " : ""}<strong>B${ep.episode_number}</strong>${ep.title ? ` · ${esc(ep.title)}` : ""}</div>
               ${metaTags ? `<div class="ep-list-meta-tags">${metaTags}</div>` : ""}
-              ${ep.note ? `<div class="ep-list-note">“${esc(ep.note)}”</div>` : ""}
+              ${noteHtml}
             </div>
             <span style="font-size:11.5px;color:${ep.watched ? "var(--success)" : "var(--text-dim)"}">${ep.watched ? "✅ İzlendi" : "İzlenmedi"}</span>
           </div>`;
@@ -213,6 +315,47 @@ function renderEpisodesModal() {
   renderEpisodeEditorPanel();
 }
 
+function renderEpSubRatingsEditor() {
+  const drawer = $("#epSubRatingsDrawer");
+  const grid = $("#epSubRatingsGrid");
+  if (!drawer || !grid) return;
+  drawer.style.display = epSubDrawerOpen ? "flex" : "none";
+
+  const criteria = getEpSubCriteria();
+  const vals = criteria.map((c) => Number(epDraftSubRatings[c.key]) || 0).filter((v) => v > 0);
+  const avg = vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : 0;
+
+  const avgEl = $("#epSubAvgText");
+  if (avgEl) {
+    avgEl.innerHTML = vals.length
+      ? `Bölüm Alt Puan Ort.: <strong style="color:${epScoreColor(avg)}">★ ${formatNumber(avg)}</strong> (${vals.length}/${criteria.length})`
+      : `🎨 Bölüm Alt Puanları (isteğe bağlı)`;
+  }
+  const applyBtn = $("#btnEpApplySubAvg");
+  if (applyBtn) applyBtn.disabled = vals.length === 0;
+
+  grid.innerHTML = criteria.map((c) => {
+    const val = Number(epDraftSubRatings[c.key]) || 0;
+    const col = epScoreColor(val);
+    return `
+      <div class="ep-sub-item">
+        <div class="ep-sub-item-head">
+          <span>${c.icon} ${esc(c.label)}</span>
+          <strong style="color:${col}" data-ep-sr-val="${c.key}">${val > 0 ? formatNumber(val) : "—"}</strong>
+        </div>
+        <input type="range" class="range-input" min="0" max="10" step="0.5" value="${val}" data-ep-sr-key="${c.key}" />
+      </div>`;
+  }).join("");
+}
+
+function syncEpQuickTagChipHighlights() {
+  const picked = new Set(parseTagsList($("#epEdTags")?.value || "").map((x) => x.toLowerCase()));
+  $$("#epQuickTagChips [data-ep-qtag]").forEach((btn) => {
+    const active = picked.has(btn.dataset.epQtag.toLowerCase());
+    btn.classList.toggle("is-picked", active);
+  });
+}
+
 function renderEpisodeEditorPanel() {
   const panel = $("#epEditorPanel");
   if (!state.epSelectedKey) {
@@ -233,11 +376,20 @@ function renderEpisodeEditorPanel() {
   $("#epEdRuntime").value = ep.runtime > 0 ? String(ep.runtime) : "";
   $("#epEdFiller").checked = Boolean(ep.is_filler);
   $("#epEdRecap").checked = Boolean(ep.is_recap);
+  $("#epEdFavorite").checked = Boolean(ep.is_favorite);
+  $("#epEdSpoiler").checked = Boolean(ep.is_spoiler);
+  $("#epEdTags").value = ep.tags || "";
+  syncEpQuickTagChipHighlights();
   $("#epEdWatched").checked = Boolean(ep.watched);
   $("#epEdScoreSlider").value = String(ep.rating || 0);
   $("#epEdScoreVal").textContent = ep.rating > 0 ? `★ ${formatNumber(ep.rating)}` : "Puansız";
   $("#btnEpPrev").disabled = idx <= 0;
   $("#btnEpNext").disabled = idx >= state.epList.length - 1;
+
+  epDraftSubRatings = { ...(ep.sub_ratings || {}) };
+  const hasSubs = Object.values(epDraftSubRatings).some((v) => Number(v) > 0);
+  epSubDrawerOpen = hasSubs;
+  renderEpSubRatingsEditor();
 
   // Quick Score buttons
   $("#epQuickScores").innerHTML = EP_QUICK_SCORES.map((val) => {
@@ -261,6 +413,13 @@ async function saveSelectedEpisode(overrideRating = null, silentToast = false) {
   const runtime = parseInt($("#epEdRuntime").value, 10) || 0;
   const is_filler = $("#epEdFiller").checked;
   const is_recap = $("#epEdRecap").checked;
+  const is_favorite = $("#epEdFavorite").checked;
+  const is_spoiler = $("#epEdSpoiler").checked;
+  const tags = $("#epEdTags").value.trim();
+  const sub_ratings = {};
+  for (const [k, v] of Object.entries(epDraftSubRatings || {})) {
+    if (Number(v) > 0) sub_ratings[k] = Number(v);
+  }
   const sync_progress = $("#epAutoSyncProg").checked;
 
   try {
@@ -277,6 +436,10 @@ async function saveSelectedEpisode(overrideRating = null, silentToast = false) {
         runtime,
         is_filler,
         is_recap,
+        is_favorite,
+        is_spoiler,
+        tags,
+        sub_ratings,
         sync_progress,
       }),
     });
@@ -669,7 +832,242 @@ export function bindEpisodeEvents() {
     }
   });
 
-  // Tier list toolbar events
+  // Episodes Modal Tabs (Heatmap vs OP/ED/OST)
+  $("#epModalTabs")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-ep-mtab]");
+    if (btn) setEpModalTab(btn.dataset.epMtab);
+  });
+
+  // Jump straight to a starred favorite episode from the top shelf
+  $("#epFavShelf")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-jump-fav-ep]");
+    if (!btn) return;
+    state.epSelectedKey = btn.dataset.jumpFavEp;
+    renderEpisodesModal();
+    $("#epEditorPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+
+  // Reveal spoiler note on click inside list view
+  $("#epCanvasArea")?.addEventListener("click", (ev) => {
+    const sp = ev.target.closest("[data-reveal-spoiler]");
+    if (sp) {
+      ev.stopPropagation();
+      sp.classList.toggle("revealed");
+    }
+  });
+
+  // Collapsible Per-Episode Sub-Ratings Drawer
+  $("#btnEpToggleSubRatings")?.addEventListener("click", () => {
+    epSubDrawerOpen = !epSubDrawerOpen;
+    renderEpSubRatingsEditor();
+  });
+
+  $("#epSubRatingsGrid")?.addEventListener("input", (ev) => {
+    const inp = ev.target.closest("[data-ep-sr-key]");
+    if (!inp) return;
+    const key = inp.dataset.epSrKey;
+    const val = parseFloat(inp.value) || 0;
+    if (val > 0) epDraftSubRatings[key] = val;
+    else delete epDraftSubRatings[key];
+
+    const vEl = $(`[data-ep-sr-val="${key}"]`);
+    if (vEl) {
+      vEl.textContent = val > 0 ? formatNumber(val) : "—";
+      vEl.style.color = epScoreColor(val);
+    }
+    const criteria = getEpSubCriteria();
+    const vals = criteria.map((c) => Number(epDraftSubRatings[c.key]) || 0).filter((v) => v > 0);
+    const avg = vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : 0;
+    const avgEl = $("#epSubAvgText");
+    if (avgEl) {
+      avgEl.innerHTML = vals.length
+        ? `Bölüm Alt Puan Ort.: <strong style="color:${epScoreColor(avg)}">★ ${formatNumber(avg)}</strong> (${vals.length}/${criteria.length})`
+        : `🎨 Bölüm Alt Puanları (isteğe bağlı)`;
+    }
+    if ($("#btnEpApplySubAvg")) $("#btnEpApplySubAvg").disabled = vals.length === 0;
+  });
+
+  $("#btnEpApplySubAvg")?.addEventListener("click", () => {
+    const criteria = getEpSubCriteria();
+    const vals = criteria.map((c) => Number(epDraftSubRatings[c.key]) || 0).filter((v) => v > 0);
+    if (!vals.length) return;
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const snapped = Math.round(avg * 2) / 2;
+    $("#epEdScoreSlider").value = String(snapped);
+    $("#epEdScoreVal").textContent = `★ ${formatNumber(snapped)}`;
+    $("#epEdWatched").checked = true;
+    saveSelectedEpisode(snapped, false);
+  });
+
+  // Quick Episode Tag Chips
+  $("#epEdTags")?.addEventListener("input", syncEpQuickTagChipHighlights);
+  $("#epQuickTagChips")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-ep-qtag]");
+    if (!btn) return;
+    const tag = btn.dataset.epQtag;
+    const list = parseTagsList($("#epEdTags").value);
+    const idx = list.findIndex((x) => x.toLowerCase() === tag.toLowerCase());
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(tag);
+    $("#epEdTags").value = list.join(", ");
+    syncEpQuickTagChipHighlights();
+  });
+
+  // Anime & Series OP / ED / OST Tab events
+  $("#btnEpOstYtFetch")?.addEventListener("click", resolveYoutubeForEpOst);
+  $("#btnEpAddOst")?.addEventListener("click", saveEpOstFromForm);
+  $("#epOstList")?.addEventListener("click", async (ev) => {
+    const openBtn = ev.target.closest("[data-ep-ost-open]");
+    if (openBtn) { openExternalUrlRaw(openBtn.dataset.epOstOpen); return; }
+
+    const favBtn = ev.target.closest("[data-ep-ost-fav]");
+    if (favBtn) {
+      const next = getEntrySoundtracks().map((x) =>
+        x.id === favBtn.dataset.epOstFav ? { ...x, favorite: !x.favorite } : { ...x }
+      );
+      await persistEntrySoundtracks(next);
+      return;
+    }
+
+    const editBtn = ev.target.closest("[data-ep-ost-edit]");
+    if (editBtn) {
+      const tr = getEntrySoundtracks().find((x) => x.id === editBtn.dataset.epOstEdit);
+      if (!tr) return;
+      epOstEditingId = tr.id;
+      $("#epOstKind").value = tr.kind || "ost";
+      $("#epOstTitle").value = tr.title || "";
+      $("#epOstUrl").value = tr.url || "";
+      $("#epOstNote").value = tr.note || "";
+      $("#epOstFav").checked = Boolean(tr.favorite);
+      $("#btnEpAddOst").textContent = "💾 Güncelle";
+      $("#epOstTitle").focus();
+      return;
+    }
+
+    const delBtn = ev.target.closest("[data-ep-ost-del]");
+    if (delBtn) {
+      const id = delBtn.dataset.epOstDel;
+      const next = getEntrySoundtracks().filter((x) => x.id !== id);
+      if (epOstEditingId === id) resetEpOstForm();
+      await persistEntrySoundtracks(next, "Müzik silindi.");
+    }
+  });
+}
+
+/* -------------------- Anime & Series OP / ED / OST Soundtracks -------------------- */
+
+function renderEpOstPane() {
+  updateEpOstBadge();
+  const listEl = $("#epOstList");
+  if (!listEl) return;
+  const tracks = getEntrySoundtracks();
+  if (!tracks.length) {
+    listEl.innerHTML = `<div class="drama-sub-empty">Henüz OP / ED / OST eklemedin. Sevdiğin açılış, kapanış veya sahne müziklerini YouTube linkiyle kolayca arşivleyebilirsin!</div>`;
+    return;
+  }
+  listEl.innerHTML = tracks.map((tr) => {
+    const km = OST_KIND_META[tr.kind] || OST_KIND_META.ost;
+    return `
+      <div class="adv-item-card ${tr.favorite ? "is-fav" : ""}">
+        <div class="adv-item-head">
+          <div class="adv-item-title-wrap">
+            <button type="button" class="adv-star-btn ${tr.favorite ? "lit" : ""}" data-ep-ost-fav="${esc(tr.id)}" title="Favori">★</button>
+            <span class="ep-ost-kind-badge">${km.icon} ${esc(km.label)}</span>
+            <strong>${esc(tr.title)}</strong>
+          </div>
+          <div class="adv-item-actions">
+            ${tr.url ? `<button type="button" class="btn-secondary btn-xs" data-ep-ost-open="${esc(tr.url)}" title="${esc(tr.url)}">▶ Dinle ↗</button>` : ""}
+            <button type="button" class="btn-ghost btn-xs" data-ep-ost-edit="${esc(tr.id)}" title="Düzenle">✏️</button>
+            <button type="button" class="btn-ghost btn-xs" data-ep-ost-del="${esc(tr.id)}" title="Sil">✕</button>
+          </div>
+        </div>
+        ${tr.note ? `<div class="adv-item-comment">${esc(tr.note)}</div>` : ""}
+      </div>`;
+  }).join("");
+}
+
+async function persistEntrySoundtracks(nextTracks, toastMsg = "") {
+  if (!state.epEntry) return;
+  const prevRev = (state.epEntry.review && typeof state.epEntry.review === "object") ? { ...state.epEntry.review } : {};
+  prevRev.soundtracks = nextTracks;
+  try {
+    const res = await api(`/api/entries/${state.epEntry.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ review: prevRev }),
+    });
+    state.epEntry = res.entry;
+    renderEpOstPane();
+    await actions.loadEntries();
+    if (toastMsg) toast(toastMsg, "success");
+  } catch (err) {
+    toast("Müzik kaydedilemedi: " + err.message, "error");
+  }
+}
+
+function resetEpOstForm() {
+  epOstEditingId = null;
+  if ($("#epOstKind")) $("#epOstKind").value = "op";
+  if ($("#epOstTitle")) $("#epOstTitle").value = "";
+  if ($("#epOstUrl")) $("#epOstUrl").value = "";
+  if ($("#epOstNote")) $("#epOstNote").value = "";
+  if ($("#epOstFav")) $("#epOstFav").checked = true;
+  if ($("#btnEpAddOst")) $("#btnEpAddOst").textContent = "+ Müzik Ekle";
+}
+
+async function saveEpOstFromForm() {
+  const title = ($("#epOstTitle")?.value || "").trim();
+  const url = ($("#epOstUrl")?.value || "").trim();
+  if (!title) {
+    toast("Lütfen müzik adını yaz.", "error");
+    $("#epOstTitle")?.focus();
+    return;
+  }
+  if (url && !/^https?:\/\//i.test(url)) {
+    toast("Müzik linki http:// veya https:// ile başlamalı.", "error");
+    return;
+  }
+  const item = {
+    id: epOstEditingId || (`ost_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`),
+    kind: $("#epOstKind")?.value || "ost",
+    title,
+    url,
+    note: ($("#epOstNote")?.value || "").trim(),
+    favorite: Boolean($("#epOstFav")?.checked),
+  };
+  const next = getEntrySoundtracks().map((x) => ({ ...x }));
+  if (epOstEditingId) {
+    const idx = next.findIndex((x) => x.id === epOstEditingId);
+    if (idx >= 0) next[idx] = item;
+  } else {
+    next.push(item);
+  }
+  resetEpOstForm();
+  await persistEntrySoundtracks(next, "Müzik kaydedildi 🎵");
+}
+
+async function resolveYoutubeForEpOst() {
+  const url = ($("#epOstUrl")?.value || "").trim();
+  if (!url) {
+    toast("Önce bir YouTube linki yapıştır.", "error");
+    return;
+  }
+  const btn = $("#btnEpOstYtFetch");
+  btn.disabled = true;
+  btn.textContent = "⏳";
+  try {
+    const res = await api("/api/youtube/resolve", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+    if (res.title) $("#epOstTitle").value = res.title;
+    if (res.source_url) $("#epOstUrl").value = res.source_url;
+    toast("YouTube müzik başlığı çekildi 🎵", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "⚡ Ad Çek";
+  }
 }
 
 export { openEpisodesModal, closeEpisodesModal };

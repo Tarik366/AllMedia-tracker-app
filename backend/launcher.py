@@ -14,7 +14,7 @@ import webbrowser
 from http.server import ThreadingHTTPServer
 from typing import Any
 
-from . import browsers, config, db
+from . import browsers, config, db, logger as app_logger
 from .services import plugins
 from .browsers import (
     build_chromium_app_command,
@@ -224,10 +224,21 @@ def run_app() -> None:
     parser.add_argument("--mode", choices=["app", "browser", "server"], default="app")
     parser.add_argument("--engine", choices=["auto", "chromium", "webview", "browser"], default=None)
     parser.add_argument("--browser", default=None)
+    parser.add_argument("--widget", action="store_true", help="Masaüstü Widget modunda başlatır.")
+    parser.add_argument("--fallback", action="store_true", help="Widget için Edge mini pencere yedeğini zorlar.")
     parser.add_argument("--oauth-popup", action="store_true", help="Dahili WebView2 OAuth2 giriş penceresi açar.")
     parser.add_argument("--url", default="")
     parser.add_argument("--redirect-prefix", default="")
     args = parser.parse_args()
+
+    # Birleşik .exe içinden Masaüstü Widget başlatma modu (MedyaGunlugu.exe --widget)
+    if args.widget:
+        import widget as widget_mod
+        w_argv = ["--host", str(args.host), "--port", str(args.port)]
+        if args.fallback:
+            w_argv.append("--fallback")
+        widget_mod.main(w_argv)
+        return
 
     # Dahili OAuth2 WebView2 popup modu (ayrı subprocess olarak çalışır)
     if args.oauth_popup and args.url:
@@ -243,6 +254,7 @@ def run_app() -> None:
 
     mode = str(args.mode or "app").strip().lower()
     db.init_db()
+    app_logger.init_logging()
     plugins.load_enabled_plugins()
     bcfg = db.load_browser_settings()
     engine = str(args.engine or bcfg.get("app_window_engine") or "auto").strip().lower()
@@ -263,6 +275,7 @@ def run_app() -> None:
     url = f"http://{args.host}:{actual_port}/"
 
     print(f"{config.APP_NAME} başlatıldı: {url} (mod={mode}, motor={engine})", flush=True)
+    app_logger.info("launcher", f"Uygulama başlatıldı: {url} (mod={mode}, motor={engine}, tarayıcı={pref_browser})")
 
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
@@ -291,7 +304,9 @@ def run_app() -> None:
     except KeyboardInterrupt:
         httpd.shutdown()
     finally:
+        app_logger.info("launcher", "Uygulama kapatılıyor.")
         plugins.unload_all_plugins()
+        app_logger.close_logger()
         httpd.server_close()
 
 

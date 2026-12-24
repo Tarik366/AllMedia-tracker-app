@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 from datetime import datetime
@@ -19,8 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import browsers, config, db, media_utils
-from .services import backup, calendar, episodes, mal_sync, plugins, search
+from . import browsers, config, db, logger as app_logger, media_utils
+from .services import backup, calendar, cloud_backup, dramas as dramas_svc, episodes, hltb as hltb_svc, mal_sync, plugins, search
 
 SERVER_REF: dict[str, Any] = {"httpd": None}
 
@@ -123,12 +124,17 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def _shutdown_server(self) -> None:
         time.sleep(0.25)
+        app_logger.info("system", "Yerel sunucu kapatılıyor.")
         try:
             mal_sync.stop_ephemeral_oauth_listener()
         except Exception:
             pass
         try:
             plugins.unload_all_plugins()
+        except Exception:
+            pass
+        try:
+            app_logger.close_logger()
         except Exception:
             pass
         httpd = SERVER_REF.get("httpd")
@@ -144,7 +150,14 @@ class AppHandler(BaseHTTPRequestHandler):
         try:
             self._headers_sent = False
             if path == "/api/health":
-                self.send_json({"ok": True, "app": config.APP_NAME, "db": str(config.DB_PATH)})
+                self.send_json({
+                    "ok": True,
+                    "app": config.APP_NAME,
+                    "version": config.APP_VERSION,
+                    "frozen": config.IS_FROZEN,
+                    "portable": config.IS_PORTABLE,
+                    "db": str(config.DB_PATH),
+                })
             elif path == "/api/entries":
                 self.handle_list_entries()
             elif path.startswith("/api/entries/"):
@@ -198,6 +211,33 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_mal_oauth_callback(qs)
             elif path == "/api/gifs":
                 self.handle_list_gifs()
+            elif path == "/api/dramas":
+                self.send_json(
+                    {
+                        "dramas": dramas_svc.list_dramas(),
+                        "stages": dramas_svc.DRAMA_STAGES,
+                        "statuses": dramas_svc.DRAMA_STATUSES,
+                        "platforms": dramas_svc.DRAMA_PLATFORMS,
+                    }
+                )
+            elif path.startswith("/api/dramas/") and path.endswith("/export-markdown"):
+                raw_id = path.removeprefix("/api/dramas/").removesuffix("/export-markdown").strip("/")
+                if not raw_id.isdigit():
+                    raise ValueError("Geçersiz drama kimliği.")
+                res = dramas_svc.export_drama_markdown(int(raw_id))
+                as_json = (qs.get("format", [""])[0] or "").strip().lower() == "json"
+                if as_json:
+                    self.send_json({"ok": True, **res})
+                else:
+                    self.send_bytes(
+                        res["markdown"].encode("utf-8"),
+                        "text/markdown; charset=utf-8",
+                        status=200,
+                        extra_headers={"Content-Disposition": f'attachment; filename="{res["filename"]}"'},
+                    )
+            elif path.startswith("/api/dramas/"):
+                did = self._parse_id(path, "/api/dramas/")
+                self.send_json(dramas_svc.get_drama_detail(did))
             elif path == "/api/calendar":
                 try:
                     yr = int((qs.get("year", [str(datetime.now().year)])[0] or str(datetime.now().year)).strip())
@@ -217,6 +257,33 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_image_proxy((qs.get("url", [""])[0] or "").strip())
             elif path == "/api/export":
                 self.send_json(backup.export_full_backup())
+            elif path == "/api/backup/cloud/settings":
+                cfg = cloud_backup.load_cloud_backup_settings()
+                self.send_json({"ok": True, "settings": cloud_backup.mask_cloud_settings_for_ui(cfg, server_port=self._server_port())})
+            elif path == "/api/backup/cloud/gdrive/callback":
+                st_code, html_bytes = cloud_backup.render_gdrive_callback_html(qs)
+                self.send_bytes(html_bytes, "text/html; charset=utf-8", status=st_code)
+            elif path == "/api/logs":
+                try:
+                    lim = int((qs.get("limit", ["200"])[0] or "200").strip())
+                except ValueError:
+                    lim = 200
+                self.send_json(
+                    app_logger.read_logs_payload(
+                        level=(qs.get("level", ["ALL"])[0] or "ALL").strip(),
+                        category=(qs.get("category", [""])[0] or "").strip(),
+                        search=(qs.get("q", [""])[0] or "").strip(),
+                        limit=lim,
+                    )
+                )
+            elif path == "/api/logs/download":
+                fname, text = app_logger.build_diagnostic_report_text()
+                self.send_bytes(
+                    text.encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                    status=200,
+                    extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+                )
             elif path == "/api/plugins":
                 self.send_json(plugins.list_plugins_payload())
             elif path == "/api/plugins/bundle":
@@ -226,16 +293,20 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 self.handle_static(path)
         except ValueError as exc:
+            app_logger.warning("http", f"GET {path} -> 400: {exc}")
             self._safe_send_error_json({"error": str(exc)}, status=400)
         except FileNotFoundError:
             self._safe_send_error_json({"error": "Bulunamadı."}, status=404)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
         except Exception as exc:
+            app_logger.error("http", f"GET {path} -> 500: {exc}", detail=traceback.format_exc(limit=5))
             self._safe_send_error_json({"error": f"Sunucu hatası: {exc}"}, status=500)
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
+        if app_logger.is_http_request_logging_enabled() and not path.startswith("/api/logs"):
+            app_logger.debug("http", f"POST {path}")
         try:
             if path == "/api/entries":
                 self.handle_create_entry(self.read_json_body())
@@ -265,6 +336,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, **search.upgrade_library_covers_to_vertical(limit=limit)})
             elif path == "/api/gifs":
                 self.handle_create_gif(self.read_json_body())
+            elif path == "/api/dramas":
+                self.send_json({"drama": dramas_svc.create_drama(self.read_json_body())}, status=201)
+            elif path.startswith("/api/dramas/") and path.endswith("/events"):
+                raw_id = path.removeprefix("/api/dramas/").removesuffix("/events").strip("/")
+                if not raw_id.isdigit():
+                    raise ValueError("Geçersiz drama kimliği.")
+                self.send_json({"event": dramas_svc.create_drama_event(int(raw_id), self.read_json_body())}, status=201)
             elif path == "/api/gifs/upload":
                 self.handle_upload_gif(self.read_json_body())
             elif path == "/api/gifs/cache":
@@ -297,6 +375,19 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not title:
                     raise ValueError("Çıkış tarihi çekmek için bir isim gerekli.")
                 self.send_json({"ok": True, **search.fetch_original_release_date(cat, title)})
+            elif path == "/api/genres/fetch":
+                body = self.read_json_body()
+                cat = str(body.get("category") or "game").strip()
+                title = str(body.get("title") or "").strip()
+                if not title:
+                    raise ValueError("Tür çekmek için bir isim gerekli.")
+                self.send_json({"ok": True, **search.fetch_media_genres(cat, title)})
+            elif path == "/api/hltb/fetch":
+                body = self.read_json_body()
+                title = str(body.get("title") or "").strip()
+                if not title:
+                    raise ValueError("HowLongToBeat araması için oyun adı gerekli.")
+                self.send_json(hltb_svc.fetch_hltb_times(title))
             elif path == "/api/entries/fill-release-dates":
                 body = self.read_json_body()
                 try:
@@ -413,6 +504,39 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_open_external(self.read_json_body())
             elif path == "/api/launch-widget":
                 self.handle_launch_widget()
+            elif path == "/api/logs/clear":
+                self.send_json(app_logger.clear_logs())
+            elif path == "/api/backup/cloud/test":
+                self.send_json(cloud_backup.test_cloud_connection())
+            elif path == "/api/backup/cloud/upload":
+                self.send_json(cloud_backup.run_cloud_backup_upload())
+            elif path == "/api/backup/cloud/restore":
+                body = self.read_json_body()
+                mode = str(body.get("mode") or "merge").strip()
+                self.send_json(cloud_backup.run_cloud_backup_restore(mode=mode))
+            elif path == "/api/backup/cloud/auto-run":
+                self.send_json(cloud_backup.maybe_run_auto_cloud_backup())
+            elif path == "/api/backup/cloud/gdrive/start":
+                body = self.read_json_body()
+                res = cloud_backup.start_gdrive_oauth(server_port=self._server_port())
+                opened_info: dict[str, Any] = {"opened": False}
+                if body.get("open_browser", True):
+                    bcfg = db.load_browser_settings()
+                    pref = str(bcfg.get("external_browser") or "system").strip().lower()
+                    opened_info = browsers.open_url_in_browser(res["auth_url"], browser_id=pref, oauth_clean=False)
+                self.send_json({"ok": True, **res, "opened_with": opened_info})
+            elif path == "/api/backup/cloud/gdrive/disconnect":
+                cloud_backup.disconnect_gdrive_oauth()
+                cfg = cloud_backup.load_cloud_backup_settings()
+                self.send_json({"ok": True, "settings": cloud_backup.mask_cloud_settings_for_ui(cfg, server_port=self._server_port())})
+            elif path == "/api/logs/client":
+                body = self.read_json_body()
+                lvl = str(body.get("level") or "ERROR").strip().upper()
+                msg = str(body.get("message") or "").strip()
+                det = str(body.get("detail") or "").strip()
+                if msg:
+                    app_logger.log_event(lvl, "frontend", msg, detail=det)
+                self.send_json({"ok": True})
             elif path == "/api/plugins/reload":
                 res = plugins.load_enabled_plugins()
                 self.send_json({**res, **plugins.list_plugins_payload()})
@@ -442,12 +566,14 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
         except ValueError as exc:
+            app_logger.warning("http", f"POST {path} -> 400: {exc}")
             self._safe_send_error_json({"error": str(exc)}, status=400)
         except FileNotFoundError:
             self._safe_send_error_json({"error": "Bulunamadı."}, status=404)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
         except Exception as exc:
+            app_logger.error("http", f"POST {path} -> 500: {exc}", detail=traceback.format_exc(limit=5))
             self._safe_send_error_json({"error": f"Sunucu hatası: {exc}"}, status=500)
 
     def do_PUT(self) -> None:
@@ -472,12 +598,27 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_save_cover_settings(self.read_json_body())
             elif path == "/api/settings/browsers":
                 self.handle_save_browser_settings(self.read_json_body())
+            elif path == "/api/logs/settings":
+                body = self.read_json_body()
+                saved = app_logger.save_log_settings(body.get("settings", body))
+                app_logger.info("system", f"Log ayarları güncellendi (seviye={saved['level']}, aktif={saved['enabled']}).")
+                self.send_json({"ok": True, "settings": saved})
+            elif path == "/api/backup/cloud/settings":
+                body = self.read_json_body()
+                saved = cloud_backup.save_cloud_backup_settings(body.get("settings", body))
+                self.send_json({"ok": True, "settings": cloud_backup.mask_cloud_settings_for_ui(saved, server_port=self._server_port())})
             elif path == "/api/settings/mal-api":
                 body = self.read_json_body()
                 saved = mal_sync.save_mal_api_settings(body.get("settings", body))
                 self.send_json({"ok": True, "api": mal_sync.mask_mal_api_settings_for_ui(saved, server_port=self._server_port())})
             elif path.startswith("/api/gifs/"):
                 self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=False)
+            elif path.startswith("/api/dramas/"):
+                did = self._parse_id(path, "/api/dramas/")
+                self.send_json({"drama": dramas_svc.update_drama(did, self.read_json_body())})
+            elif path.startswith("/api/drama-events/"):
+                ev_id = self._parse_id(path, "/api/drama-events/")
+                self.send_json({"event": dramas_svc.update_drama_event(ev_id, self.read_json_body())})
             elif path.startswith("/api/calendar/events/"):
                 eid = self._parse_id(path, "/api/calendar/events/")
                 self.send_json({"event": calendar.update_calendar_event(eid, self.read_json_body())})
@@ -486,10 +627,12 @@ class AppHandler(BaseHTTPRequestHandler):
             else:
                 self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
         except ValueError as exc:
+            app_logger.warning("http", f"PUT {path} -> 400: {exc}")
             self.send_json({"error": str(exc)}, status=400)
         except FileNotFoundError:
             self.send_json({"error": "Kayıt bulunamadı."}, status=404)
         except Exception as exc:
+            app_logger.error("http", f"PUT {path} -> 500: {exc}", detail=traceback.format_exc(limit=5))
             self.send_json({"error": f"Sunucu hatası: {exc}"}, status=500)
 
     def do_PATCH(self) -> None:
@@ -499,6 +642,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_update_entry(self._parse_id(path, "/api/entries/"), self.read_json_body(), partial=True)
             elif path.startswith("/api/gifs/"):
                 self.handle_update_gif(self._parse_id(path, "/api/gifs/"), self.read_json_body(), partial=True)
+            elif path.startswith("/api/dramas/"):
+                did = self._parse_id(path, "/api/dramas/")
+                self.send_json({"drama": dramas_svc.update_drama(did, self.read_json_body())})
+            elif path.startswith("/api/drama-events/"):
+                ev_id = self._parse_id(path, "/api/drama-events/")
+                self.send_json({"event": dramas_svc.update_drama_event(ev_id, self.read_json_body())})
             else:
                 self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
         except ValueError as exc:
@@ -520,6 +669,14 @@ class AppHandler(BaseHTTPRequestHandler):
                     self.handle_delete_entry(self._parse_id(path, "/api/entries/"))
             elif path.startswith("/api/gifs/"):
                 self.handle_delete_gif(self._parse_id(path, "/api/gifs/"))
+            elif path.startswith("/api/dramas/"):
+                did = self._parse_id(path, "/api/dramas/")
+                dramas_svc.delete_drama(did)
+                self.send_json({"ok": True, "deleted_id": did})
+            elif path.startswith("/api/drama-events/"):
+                ev_id = self._parse_id(path, "/api/drama-events/")
+                dramas_svc.delete_drama_event(ev_id)
+                self.send_json({"ok": True, "deleted_id": ev_id})
             elif path.startswith("/api/calendar/events/"):
                 eid = self._parse_id(path, "/api/calendar/events/")
                 calendar.delete_calendar_event(eid)
@@ -615,8 +772,8 @@ class AppHandler(BaseHTTPRequestHandler):
                         title, category, status, start_date, end_date,
                         progress_current, progress_total, progress_unit,
                         rating, platform_meta, notes, cover_url, favorite,
-                        external_id, source_url, tags, priority, synopsis, release_date, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        external_id, source_url, tags, priority, synopsis, release_date, review_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         clean["title"], clean["category"], clean["status"],
@@ -626,6 +783,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         clean["cover_url"], clean["favorite"],
                         clean.get("external_id", ""), clean.get("source_url", ""), clean.get("tags", ""),
                         clean.get("priority", "medium"), clean.get("synopsis", ""), clean.get("release_date", ""),
+                        clean.get("review_json", "{}"),
                         ts, ts,
                     ),
                 )
@@ -791,10 +949,22 @@ class AppHandler(BaseHTTPRequestHandler):
             atitle = str(item.get("title") or "").strip()[:120]
             if not atitle:
                 continue
-            winner_raw = item.get("winner_id")
-            winner_id = int(winner_raw) if isinstance(winner_raw, int) or (isinstance(winner_raw, str) and winner_raw.isdigit()) else None
+            def _clean_award_ref(raw_ref: Any) -> int | str | None:
+                if isinstance(raw_ref, int):
+                    return raw_ref
+                if isinstance(raw_ref, str):
+                    s = raw_ref.strip()
+                    if s.isdigit():
+                        return int(s)
+                    if re.fullmatch(r"drama:\d+", s):
+                        return s
+                return None
+
+            winner_id = _clean_award_ref(item.get("winner_id"))
             nominees_raw = item.get("nominee_ids") or []
-            nominee_ids = [int(n) for n in nominees_raw if isinstance(n, int) or (isinstance(n, str) and n.isdigit())] if isinstance(nominees_raw, list) else []
+            nominee_ids = [
+                ref for ref in (_clean_award_ref(n) for n in nominees_raw) if ref is not None
+            ] if isinstance(nominees_raw, list) else []
             clean_awards.append(
                 {
                     "id": str(item.get("id") or f"aw_{idx}_{int(time.time())}").strip()[:64],
@@ -1015,6 +1185,11 @@ class AppHandler(BaseHTTPRequestHandler):
             runtime = 0
         is_filler = 1 if body.get("is_filler") else 0
         is_recap = 1 if body.get("is_recap") else 0
+        is_favorite = 1 if body.get("is_favorite") else 0
+        sub_ratings_json = json.dumps(db.sanitize_episode_sub_ratings(body.get("sub_ratings")), ensure_ascii=False)
+        raw_tags = str(body.get("tags") or "").strip()
+        ep_tags = ", ".join(t.strip() for t in raw_tags.split(",") if t.strip())[:240]
+        is_spoiler = 1 if body.get("is_spoiler") else 0
         sync_progress = bool(body.get("sync_progress", False))
         ts = db.now_iso()
 
@@ -1027,14 +1202,19 @@ class AppHandler(BaseHTTPRequestHandler):
                     """
                     INSERT INTO episodes (
                         entry_id, season, episode_number, title, rating, watched, note,
-                        air_date, runtime, is_filler, is_recap, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        air_date, runtime, is_filler, is_recap, is_favorite, sub_ratings_json, tags, is_spoiler, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(entry_id, season, episode_number) DO UPDATE SET
                         title = excluded.title, rating = excluded.rating, watched = excluded.watched,
                         note = excluded.note, air_date = excluded.air_date, runtime = excluded.runtime,
-                        is_filler = excluded.is_filler, is_recap = excluded.is_recap, updated_at = excluded.updated_at
+                        is_filler = excluded.is_filler, is_recap = excluded.is_recap,
+                        is_favorite = excluded.is_favorite, sub_ratings_json = excluded.sub_ratings_json,
+                        tags = excluded.tags, is_spoiler = excluded.is_spoiler, updated_at = excluded.updated_at
                     """,
-                    (entry_id, season, ep_num, title, rating, watched, note, air_date, runtime, is_filler, is_recap, ts),
+                    (
+                        entry_id, season, ep_num, title, rating, watched, note,
+                        air_date, runtime, is_filler, is_recap, is_favorite, sub_ratings_json, ep_tags, is_spoiler, ts,
+                    ),
                 )
                 if sync_progress:
                     episodes.sync_entry_progress_from_episodes(conn, entry_id)
@@ -1457,8 +1637,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 extra_headers={"X-Local-Cover": local_url},
             )
         except ValueError as exc:
+            app_logger.warning("media", f"Görsel proxy geçersiz URL: {exc}")
             self._safe_send_error_json({"error": str(exc)}, status=400)
         except Exception as exc:
+            app_logger.warning("media", f"Görsel proxy başarısız ({target_url[:90]}): {exc}")
             self._safe_send_error_json({"error": f"Görsel alınamadı: {exc}"}, status=502)
 
     def handle_online_search(self, category: str, query: str) -> None:
@@ -1516,6 +1698,15 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_json({"ok": True, "url": url, "opened_with": info})
 
     def handle_launch_widget(self) -> None:
+        if config.IS_FROZEN:
+            subprocess.Popen(
+                [sys.executable, "--widget"],
+                cwd=str(config.APP_DIR),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.send_json({"ok": True, "message": "Masaüstü widget başlatılıyor..."})
+            return
         widget_script = config.BASE_DIR / "widget.py"
         if not widget_script.is_file():
             raise ValueError("widget.py bulunamadı.")

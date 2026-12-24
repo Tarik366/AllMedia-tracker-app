@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from .. import config, db
+from . import dramas as dramas_svc
 
 
 def export_full_backup() -> dict[str, Any]:
@@ -51,6 +52,19 @@ def export_full_backup() -> dict[str, Any]:
                     val["refresh_token"] = ""
                 elif r["setting_key"] == "mal_oauth_pending":
                     continue
+                elif r["setting_key"] == "cloud_backup_settings" and isinstance(val, dict):
+                    val = dict(val)
+                    val["enabled"] = False
+                    for sk in (
+                        "gdrive_client_id",
+                        "gdrive_client_secret",
+                        "gdrive_access_token",
+                        "gdrive_refresh_token",
+                        "webdav_password",
+                        "gist_token",
+                        "custom_auth_header",
+                    ):
+                        val[sk] = ""
                 elif r["setting_key"].startswith("plugin_cfg:") and isinstance(val, dict):
                     redacted = {}
                     for pk, pv in val.items():
@@ -73,17 +87,27 @@ def export_full_backup() -> dict[str, Any]:
                 db.calendar_event_row_to_dict(r)
                 for r in conn.execute("SELECT * FROM calendar_events ORDER BY event_date ASC, id ASC").fetchall()
             ]
+            dramas_out = [
+                dramas_svc.drama_row_to_dict(r)
+                for r in conn.execute("SELECT * FROM dramas ORDER BY id ASC").fetchall()
+            ]
+            drama_events_out = [
+                dramas_svc.drama_event_row_to_dict(r)
+                for r in conn.execute("SELECT * FROM drama_events ORDER BY drama_id ASC, id ASC").fetchall()
+            ]
         finally:
             conn.close()
 
     return {
         "app": config.APP_NAME,
-        "version": 6,
+        "version": 7,
         "exported_at": db.now_iso(),
         "entries": entries,
         "episodes": episodes_out,
         "gifs": gifs_out,
         "calendar_events": cal_events_out,
+        "dramas": dramas_out,
+        "drama_events": drama_events_out,
         "tier_lists": tiers,
         "award_lists": award_lists,
         "settings": settings_map,
@@ -97,6 +121,8 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
     episodes_in = data.get("episodes", [])
     gifs_in = data.get("gifs", [])
     cal_events_in = data.get("calendar_events", [])
+    dramas_in = data.get("dramas", [])
+    drama_events_in = data.get("drama_events", [])
     tier_lists = data.get("tier_lists", [])
     award_lists = data.get("award_lists", [])
     settings_map = data.get("settings", {})
@@ -105,12 +131,16 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
 
     ts = db.now_iso()
     imported_count = 0
+    imported_dramas = 0
     id_map: dict[int, int] = {}
+    drama_id_map: dict[int, int] = {}
 
     with db.DB_LOCK:
         conn = db.get_db()
         try:
             if mode == "replace":
+                conn.execute("DELETE FROM drama_events")
+                conn.execute("DELETE FROM dramas")
                 conn.execute("DELETE FROM episodes")
                 conn.execute("DELETE FROM entries")
                 conn.execute("DELETE FROM gifs")
@@ -132,8 +162,8 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                         title, category, status, start_date, end_date,
                         progress_current, progress_total, progress_unit,
                         rating, platform_meta, notes, cover_url, favorite,
-                        external_id, source_url, tags, priority, synopsis, release_date, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        external_id, source_url, tags, priority, synopsis, release_date, review_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         clean["title"],
@@ -155,6 +185,7 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                         clean.get("priority", "medium"),
                         clean.get("synopsis", ""),
                         clean.get("release_date", ""),
+                        clean.get("review_json", "{}"),
                         str(item.get("created_at") or ts),
                         str(item.get("updated_at") or ts),
                     ),
@@ -181,8 +212,8 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                         """
                         INSERT OR REPLACE INTO episodes (
                             entry_id, season, episode_number, title, rating, watched, note,
-                            air_date, runtime, is_filler, is_recap, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            air_date, runtime, is_filler, is_recap, is_favorite, sub_ratings_json, tags, is_spoiler, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             mapped_eid,
@@ -196,6 +227,10 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                             max(0, int(ep.get("runtime") or 0)),
                             1 if ep.get("is_filler") else 0,
                             1 if ep.get("is_recap") else 0,
+                            1 if ep.get("is_favorite") else 0,
+                            json.dumps(db.sanitize_episode_sub_ratings(ep.get("sub_ratings")), ensure_ascii=False),
+                            str(ep.get("tags") or "")[:240],
+                            1 if ep.get("is_spoiler") else 0,
                             str(ep.get("updated_at") or ts),
                         ),
                     )
@@ -256,13 +291,96 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                         ),
                     )
 
+            if isinstance(dramas_in, list):
+                for dr in dramas_in:
+                    if not isinstance(dr, dict):
+                        continue
+                    try:
+                        clean_dr = dramas_svc.sanitize_drama_payload(dr, partial=False)
+                    except ValueError:
+                        continue
+                    old_did = dr.get("id")
+                    cur = conn.execute(
+                        """
+                        INSERT INTO dramas (
+                            title, summary, platform, parties, status, severity,
+                            start_date, end_date, cover_url, tags, favorite, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clean_dr["title"],
+                            clean_dr["summary"],
+                            clean_dr["platform"],
+                            clean_dr["parties"],
+                            clean_dr["status"],
+                            clean_dr["severity"],
+                            clean_dr["start_date"],
+                            clean_dr["end_date"],
+                            clean_dr["cover_url"],
+                            clean_dr["tags"],
+                            clean_dr["favorite"],
+                            str(dr.get("created_at") or ts),
+                            str(dr.get("updated_at") or ts),
+                        ),
+                    )
+                    if isinstance(old_did, int):
+                        drama_id_map[old_did] = int(cur.lastrowid)
+                    imported_dramas += 1
+
+            if isinstance(drama_events_in, list):
+                for dev in drama_events_in:
+                    if not isinstance(dev, dict):
+                        continue
+                    orig_did = dev.get("drama_id")
+                    mapped_did = drama_id_map.get(orig_did) if isinstance(orig_did, int) else None
+                    if not mapped_did:
+                        continue
+                    try:
+                        clean_dev = dramas_svc.sanitize_drama_event_payload(dev, partial=False)
+                    except ValueError:
+                        continue
+                    orig_rel = clean_dev.get("related_entry_id")
+                    mapped_rel = id_map.get(orig_rel) if isinstance(orig_rel, int) else None
+                    conn.execute(
+                        """
+                        INSERT INTO drama_events (
+                            drama_id, stage, title, event_date, description,
+                            sources_json, screenshots_json, related_entry_id, sort_order,
+                            created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            mapped_did,
+                            clean_dev["stage"],
+                            clean_dev["title"],
+                            clean_dev["event_date"],
+                            clean_dev["description"],
+                            json.dumps(clean_dev["sources"], ensure_ascii=False),
+                            json.dumps(clean_dev["screenshots"], ensure_ascii=False),
+                            mapped_rel,
+                            clean_dev["sort_order"],
+                            str(dev.get("created_at") or ts),
+                            str(dev.get("updated_at") or ts),
+                        ),
+                    )
+
+            def _remap_ref(ref_val: Any) -> int | str | None:
+                if isinstance(ref_val, int):
+                    return id_map.get(ref_val, ref_val)
+                if isinstance(ref_val, str) and ref_val.startswith("drama:"):
+                    tail = ref_val.removeprefix("drama:")
+                    if tail.isdigit():
+                        old_d = int(tail)
+                        return f"drama:{drama_id_map.get(old_d, old_d)}"
+                return None
+
             if isinstance(tier_lists, list):
                 for tl in tier_lists:
                     if not isinstance(tl, dict) or not tl.get("list_key"):
                         continue
                     placements = tl.get("placements") or {}
                     remapped_placements = {
-                        str(tid): [id_map.get(i, i) for i in ids if isinstance(i, int)]
+                        str(tid): [r for r in (_remap_ref(i) for i in ids) if r is not None]
                         for tid, ids in placements.items()
                         if isinstance(ids, list)
                     }
@@ -293,8 +411,7 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                     for aw in al.get("awards") or []:
                         if not isinstance(aw, dict):
                             continue
-                        wid = aw.get("winner_id")
-                        new_wid = id_map.get(wid, wid) if isinstance(wid, int) else None
+                        new_wid = _remap_ref(aw.get("winner_id"))
                         nids = aw.get("nominee_ids") or []
                         remapped_awards.append(
                             {
@@ -302,7 +419,7 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
                                 "title": str(aw.get("title") or ""),
                                 "icon": str(aw.get("icon") or "🏆"),
                                 "winner_id": new_wid,
-                                "nominee_ids": [id_map.get(n, n) for n in nids if isinstance(n, int)],
+                                "nominee_ids": [r for r in (_remap_ref(n) for n in nids) if r is not None],
                                 "note": str(aw.get("note") or ""),
                             }
                         )
@@ -364,4 +481,4 @@ def import_full_backup(data: dict[str, Any], mode: str = "merge") -> dict[str, A
         finally:
             conn.close()
 
-    return {"ok": True, "imported_count": imported_count}
+    return {"ok": True, "imported_count": imported_count, "imported_dramas": imported_dramas}

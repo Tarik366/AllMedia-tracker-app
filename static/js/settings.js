@@ -20,9 +20,11 @@ let malOauthPollTimer = null;
 let malDefaultRedirectCache = "http://127.0.0.1:47829/callback";
 let mediaMissingCoversCount = 0;
 let mediaMissingDatesCount = 0;
+let activeCloudProvider = "local_folder";
+let gdrivePollTimer = null;
 
 function switchSettingsTab(tabKey) {
-  const valid = new Set(["mal", "plugins", "media", "search", "app", "data"]);
+  const valid = new Set(["mal", "plugins", "media", "search", "app", "data", "logs"]);
   const next = valid.has(tabKey) ? tabKey : "mal";
   $$("#settingsNav .settings-nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.settingsTab === next);
@@ -1058,6 +1060,360 @@ async function launchDesktopWidget() {
   }
 }
 
+async function loadSystemLogs() {
+  const level = $("#logsLevelFilter")?.value || "ALL";
+  const category = $("#logsCategoryFilter")?.value || "";
+  const q = ($("#logsSearchInput")?.value || "").trim();
+  try {
+    const qs = new URLSearchParams({ level, category, q, limit: "200" });
+    const res = await api(`/api/logs?${qs.toString()}`);
+
+    const cfg = res.settings || {};
+    if ($("#setLogEnabled")) $("#setLogEnabled").checked = cfg.enabled !== false;
+    if ($("#setLogLevel")) $("#setLogLevel").value = cfg.level || "INFO";
+    if ($("#setLogHttp")) $("#setLogHttp").checked = Boolean(cfg.log_http_requests);
+
+    const badge = $("#navBadgeLogs");
+    if (badge) {
+      if ((res.error_count || 0) > 0) {
+        badge.textContent = res.error_count > 99 ? "99+" : String(res.error_count);
+        badge.style.display = "inline-flex";
+      } else {
+        badge.style.display = "none";
+      }
+    }
+
+    const catSel = $("#logsCategoryFilter");
+    if (catSel && Array.isArray(res.categories)) {
+      const prev = catSel.value;
+      catSel.innerHTML = `<option value="">Tüm Modüller</option>` +
+        res.categories.map((c) => `<option value="${escOpt(c)}">${escOpt(c)}</option>`).join("");
+      catSel.value = res.categories.includes(prev) ? prev : "";
+    }
+
+    const sizeKb = ((res.file_size_bytes || 0) / 1024).toFixed(1);
+    if ($("#logsMetaSummary")) {
+      $("#logsMetaSummary").textContent =
+        `📄 ${res.log_path || "data/logs/app.log"} (${sizeKb} KB) · Toplam: ${res.total || 0} · Hata: ${res.error_count || 0} · Uyarı: ${res.warning_count || 0}`;
+    }
+
+    const viewer = $("#logsViewerList");
+    if (viewer) {
+      const rows = res.entries || [];
+      if (!rows.length) {
+        viewer.innerHTML = `<div style="padding:18px;text-align:center;color:#94a3b8">Seçili filtreye uygun günlük kaydı yok.</div>`;
+      } else {
+        viewer.innerHTML = rows.map((r) => `
+          <div class="log-row lvl-${escOpt(r.level)}">
+            <div class="log-row-main">
+              <span class="log-ts">${escOpt(r.ts)}</span>
+              <span class="log-lvl lvl-${escOpt(r.level)}">${escOpt(r.level)}</span>
+              <span class="log-cat">[${escOpt(r.category)}]</span>
+              <span class="log-msg">${escOpt(r.message)}</span>
+            </div>
+            ${r.detail ? `<pre class="log-detail">${escOpt(r.detail)}</pre>` : ""}
+          </div>
+        `).join("");
+      }
+    }
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+async function saveLogSettings() {
+  const payload = {
+    enabled: $("#setLogEnabled")?.checked !== false,
+    level: $("#setLogLevel")?.value || "INFO",
+    log_http_requests: Boolean($("#setLogHttp")?.checked),
+  };
+  try {
+    await api("/api/logs/settings", {
+      method: "PUT",
+      body: JSON.stringify({ settings: payload }),
+    });
+    toast("Log ayarları kaydedildi ✓", "success");
+    await loadSystemLogs();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function clearSystemLogs() {
+  if (!confirm("Tüm sistem günlüğü kayıtları temizlensin mi?")) return;
+  try {
+    await api("/api/logs/clear", { method: "POST" });
+    toast("Sistem günlüğü temizlendi 🧹", "info");
+    await loadSystemLogs();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* -------------------- Opt-In Cloud & External Server Backup -------------------- */
+
+function setActiveCloudProvider(prov) {
+  activeCloudProvider = prov || "local_folder";
+  $$("#cloudProviderTabs .pill").forEach((p) => {
+    p.classList.toggle("active", p.dataset.cbProv === activeCloudProvider);
+  });
+  $$("#cloudConfigArea .cloud-prov-pane").forEach((pane) => {
+    pane.style.display = pane.dataset.cbPane === activeCloudProvider ? "block" : "none";
+  });
+}
+
+function showCloudResult(text, isWarn = false) {
+  const el = $("#cloudBackupResult");
+  if (!el) return;
+  el.textContent = text;
+  el.className = `mal-result-banner${isWarn ? " warn" : ""}`;
+  el.style.display = "block";
+}
+
+function syncCloudPanelVisibility() {
+  const enabled = Boolean($("#cloudBackupEnabled")?.checked);
+  const accepted = Boolean($("#cloudRiskAccept")?.checked);
+  const cfgArea = $("#cloudConfigArea");
+  if (cfgArea) cfgArea.style.display = (enabled && accepted) ? "flex" : "none";
+  const badge = $("#cloudBackupBadge");
+  if (badge) {
+    if (enabled && accepted) {
+      const labels = {
+        local_folder: "Bulut Klasörü",
+        gdrive: "Google Drive",
+        webdav: "WebDAV",
+        github_gist: "GitHub Gist",
+        custom_http: "Özel Sunucu",
+      };
+      badge.textContent = `✅ Aktif · ${labels[activeCloudProvider] || activeCloudProvider}`;
+      badge.className = "mal-api-mode-tag is-active";
+    } else {
+      badge.textContent = "Kapalı (Varsayılan)";
+      badge.className = "mal-api-mode-tag";
+    }
+  }
+}
+
+async function loadCloudBackupSettings() {
+  try {
+    const res = await api("/api/backup/cloud/settings");
+    const s = res.settings || {};
+    if ($("#cloudRiskAccept")) $("#cloudRiskAccept").checked = Boolean(s.risk_accepted);
+    if ($("#cloudBackupEnabled")) $("#cloudBackupEnabled").checked = Boolean(s.enabled && s.risk_accepted);
+    setActiveCloudProvider(s.provider || "local_folder");
+
+    if ($("#cbFolderPath")) $("#cbFolderPath").value = s.folder_path || "";
+    if ($("#cbGdriveClientId")) {
+      $("#cbGdriveClientId").value = "";
+      $("#cbGdriveClientId").placeholder = s.has_gdrive_client_id
+        ? "Client ID kayıtlı (değiştirmek için yenisini yaz)"
+        : "xxx.apps.googleusercontent.com";
+    }
+    if ($("#cbGdriveClientSecret")) {
+      $("#cbGdriveClientSecret").value = "";
+      $("#cbGdriveClientSecret").placeholder = s.has_gdrive_client_secret
+        ? "Client Secret kayıtlı (değiştirmek için yenisini yaz)"
+        : "Opsiyonel Client Secret...";
+    }
+    if ($("#cbGdriveRedirectUri")) $("#cbGdriveRedirectUri").value = s.gdrive_redirect_uri || "";
+    if ($("#cbGdriveStatusText")) {
+      $("#cbGdriveStatusText").textContent = s.gdrive_connected
+        ? `✅ Google Drive bağlı (${s.gdrive_account_email || "hesap aktif"}) — dar drive.file izni.`
+        : "Google Drive bağlı değil (Google Cloud Console'da OAuth Client ID girip bağlanabilirsin).";
+    }
+    if ($("#btnGdriveConnect")) $("#btnGdriveConnect").style.display = s.gdrive_connected ? "none" : "inline-flex";
+    if ($("#btnGdriveDisconnect")) $("#btnGdriveDisconnect").style.display = s.gdrive_connected ? "inline-flex" : "none";
+
+    if ($("#cbWebdavUrl")) $("#cbWebdavUrl").value = s.webdav_url || "";
+    if ($("#cbWebdavUser")) $("#cbWebdavUser").value = s.webdav_username || "";
+    if ($("#cbWebdavPass")) {
+      $("#cbWebdavPass").value = "";
+      $("#cbWebdavPass").placeholder = s.has_webdav_password ? "Parola kayıtlı (değiştirmek için yenisini yaz)" : "Parola (yedeklerde gizlenir)...";
+    }
+    if ($("#cbGistToken")) {
+      $("#cbGistToken").value = "";
+      $("#cbGistToken").placeholder = s.has_gist_token ? "GitHub Token kayıtlı (değiştirmek için yenisini yaz)" : "ghp_... veya github_pat_...";
+    }
+    if ($("#cbGistId")) $("#cbGistId").value = s.gist_id || "";
+
+    if ($("#cbCustomUrl")) $("#cbCustomUrl").value = s.custom_url || "";
+    if ($("#cbCustomMethod")) $("#cbCustomMethod").value = s.custom_method || "PUT";
+    if ($("#cbCustomRestoreUrl")) $("#cbCustomRestoreUrl").value = s.custom_restore_url || "";
+    if ($("#cbCustomAuth")) {
+      $("#cbCustomAuth").value = "";
+      $("#cbCustomAuth").placeholder = s.has_custom_auth ? "Authorization başlığı kayıtlı" : "Bearer gizli_token...";
+    }
+
+    if ($("#cbSchedule")) $("#cbSchedule").value = s.schedule || "manual";
+    if ($("#cbKeepLast")) $("#cbKeepLast").value = String(s.keep_last || 5);
+
+    if ($("#cloudBackupStatusStrip")) {
+      $("#cloudBackupStatusStrip").textContent = s.last_backup_at
+        ? `🕒 Son yedek: ${s.last_backup_at} · ${s.last_backup_status || ""}${s.last_backup_target ? ` (${s.last_backup_target})` : ""}`
+        : "Henüz bulut / harici sunucu yedeği alınmadı.";
+    }
+    syncCloudPanelVisibility();
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+async function saveCloudBackupSettings(silent = false) {
+  const accepted = Boolean($("#cloudRiskAccept")?.checked);
+  const enabled = Boolean($("#cloudBackupEnabled")?.checked);
+  if (enabled && !accepted) {
+    toast("Önce güvenlik ve gizlilik onay kutusunu işaretlemelisin.", "error");
+    if ($("#cloudBackupEnabled")) $("#cloudBackupEnabled").checked = false;
+    syncCloudPanelVisibility();
+    return false;
+  }
+  const payload = {
+    risk_accepted: accepted,
+    enabled,
+    provider: activeCloudProvider,
+    schedule: $("#cbSchedule")?.value || "manual",
+    keep_last: Number($("#cbKeepLast")?.value || 5),
+    folder_path: ($("#cbFolderPath")?.value || "").trim(),
+    webdav_url: ($("#cbWebdavUrl")?.value || "").trim(),
+    webdav_username: ($("#cbWebdavUser")?.value || "").trim(),
+    gist_id: ($("#cbGistId")?.value || "").trim(),
+    custom_url: ($("#cbCustomUrl")?.value || "").trim(),
+    custom_method: $("#cbCustomMethod")?.value || "PUT",
+    custom_restore_url: ($("#cbCustomRestoreUrl")?.value || "").trim(),
+  };
+  const gdCid = ($("#cbGdriveClientId")?.value || "").trim();
+  const gdSec = ($("#cbGdriveClientSecret")?.value || "").trim();
+  const wdPass = ($("#cbWebdavPass")?.value || "").trim();
+  const gistTok = ($("#cbGistToken")?.value || "").trim();
+  const custAuth = ($("#cbCustomAuth")?.value || "").trim();
+  if (gdCid) payload.gdrive_client_id = gdCid;
+  if (gdSec) payload.gdrive_client_secret = gdSec;
+  if (wdPass) payload.webdav_password = wdPass;
+  if (gistTok) payload.gist_token = gistTok;
+  if (custAuth) payload.custom_auth_header = custAuth;
+
+  try {
+    await api("/api/backup/cloud/settings", {
+      method: "PUT",
+      body: JSON.stringify({ settings: payload }),
+    });
+    await loadCloudBackupSettings();
+    if (!silent) toast("Bulut yedekleme ayarları kaydedildi ✓", "success");
+    return true;
+  } catch (err) {
+    toast(err.message, "error");
+    return false;
+  }
+}
+
+async function handleCloudTest() {
+  const okSave = await saveCloudBackupSettings(true);
+  if (!okSave) return;
+  const btn = $("#btnTestCloudBackup");
+  btn.disabled = true;
+  btn.textContent = "⏳ Test...";
+  try {
+    const res = await api("/api/backup/cloud/test", { method: "POST" });
+    showCloudResult(res.message || "✅ Bağlantı testi başarılı!", false);
+    toast("Bulut bağlantısı doğrulandı ✓", "success");
+  } catch (err) {
+    showCloudResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🧪 Bağlantıyı Test Et";
+  }
+}
+
+async function handleCloudUpload() {
+  const okSave = await saveCloudBackupSettings(true);
+  if (!okSave) return;
+  const btn = $("#btnUploadCloudBackup");
+  btn.disabled = true;
+  btn.textContent = "⏳ Yedekleniyor...";
+  try {
+    const res = await api("/api/backup/cloud/upload", { method: "POST" });
+    showCloudResult(`✅ ${res.entries_count} kayıt buluta yedeklendi (${res.target || res.provider})!`, false);
+    toast("Bulut yedeği tamamlandı ☁️", "success");
+    await loadCloudBackupSettings();
+  } catch (err) {
+    showCloudResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "☁️ Şimdi Buluta Yedekle";
+  }
+}
+
+async function handleCloudRestore(mode) {
+  const label = mode === "replace"
+    ? "Buluttaki yedek indirilecek ve MEVCUT TÜM KAYITLAR SİLİNİP üzerine yazılacak! Emin misin?"
+    : "Buluttaki son yedek indirilip mevcut kayıtlarınla birleştirilsin mi?";
+  if (!confirm(label)) return;
+  const okSave = await saveCloudBackupSettings(true);
+  if (!okSave) return;
+  try {
+    const res = await api("/api/backup/cloud/restore", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    });
+    await actions.loadEntries();
+    await actions.loadGifs();
+    const cnt = res.imported_count ?? res.imported ?? 0;
+    showCloudResult(`✅ Buluttan geri yüklendi (${res.source_file}): ${cnt} kayıt aktarıldı.`, false);
+    toast(`Buluttan ${cnt} kayıt geri yüklendi ✓`, "success");
+  } catch (err) {
+    showCloudResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  }
+}
+
+async function startGdriveOauthFlow() {
+  const okSave = await saveCloudBackupSettings(true);
+  if (!okSave) return;
+  try {
+    const res = await api("/api/backup/cloud/gdrive/start", {
+      method: "POST",
+      body: JSON.stringify({ open_browser: true }),
+    });
+    showCloudResult("☁️ Google Drive izin ekranı tarayıcıda açıldı. Onayladığında bağlantı otomatik tamamlanacak.", false);
+    if (gdrivePollTimer) clearInterval(gdrivePollTimer);
+    let tries = 0;
+    gdrivePollTimer = setInterval(async () => {
+      tries += 1;
+      const st = await loadCloudBackupSettings();
+      if (st?.gdrive_connected) {
+        clearInterval(gdrivePollTimer);
+        gdrivePollTimer = null;
+        showCloudResult(`✅ Google Drive bağlandı (${st.gdrive_account_email || "aktif"})!`, false);
+        toast("Google Drive bağlandı ☁️", "success");
+      } else if (tries >= 36) {
+        clearInterval(gdrivePollTimer);
+        gdrivePollTimer = null;
+      }
+    }, 2500);
+    if (!res.opened_with?.opened && res.auth_url) {
+      window.open(res.auth_url, "_blank", "noopener,noreferrer");
+    }
+  } catch (err) {
+    showCloudResult(`⚠️ ${err.message}`, true);
+    toast(err.message, "error");
+  }
+}
+
+async function runAutoCloudBackupIfEnabled() {
+  try {
+    const res = await api("/api/backup/cloud/auto-run", { method: "POST" });
+    if (res?.ran) {
+      toast(`☁️ Otomatik bulut yedeği alındı (${res.entries_count || 0} kayıt)`, "info");
+    }
+  } catch {
+    // silent background auto-backup (already logged in data/logs/app.log)
+  }
+}
+
 async function shutdownServer() {
   if (!confirm("Yerel uygulama sunucusu kapatılsın mı?")) return;
   try {
@@ -1191,9 +1547,74 @@ export function bindSettingsEvents() {
   });
   $("#btnBulkFillReleaseDates")?.addEventListener("click", handleBulkFillReleaseDates);
   $("#btnSaveBrowserSettings")?.addEventListener("click", saveBrowserSettings);
+  // Cloud / External Server Backup (Default OFF)
+  $("#cloudBackupEnabled")?.addEventListener("change", async () => {
+    const wantOn = $("#cloudBackupEnabled").checked;
+    if (wantOn && !$("#cloudRiskAccept")?.checked) {
+      $("#cloudBackupEnabled").checked = false;
+      toast("Açmak için önce güvenlik ve gizlilik onay kutusunu işaretle.", "info");
+      $("#cloudRiskBox")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    syncCloudPanelVisibility();
+    await saveCloudBackupSettings(true);
+  });
+  $("#cloudRiskAccept")?.addEventListener("change", async () => {
+    if (!$("#cloudRiskAccept").checked && $("#cloudBackupEnabled")?.checked) {
+      $("#cloudBackupEnabled").checked = false;
+    }
+    syncCloudPanelVisibility();
+    await saveCloudBackupSettings(true);
+  });
+  $$("#cloudProviderTabs .pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      setActiveCloudProvider(pill.dataset.cbProv);
+      syncCloudPanelVisibility();
+    });
+  });
+  $("#btnCopyGdriveRedirect")?.addEventListener("click", async () => {
+    const u = ($("#cbGdriveRedirectUri")?.value || "").trim();
+    try {
+      await navigator.clipboard.writeText(u);
+      toast("Google Drive Redirect URI kopyalandı 📋", "success");
+    } catch {
+      toast(u, "info");
+    }
+  });
+  $("#btnGdriveConnect")?.addEventListener("click", startGdriveOauthFlow);
+  $("#btnGdriveDisconnect")?.addEventListener("click", async () => {
+    if (!confirm("Google Drive bağlantısı kesilsin mi?")) return;
+    await api("/api/backup/cloud/gdrive/disconnect", { method: "POST" });
+    await loadCloudBackupSettings();
+    toast("Google Drive bağlantısı kesildi.", "info");
+  });
+  $("#btnSaveCloudBackup")?.addEventListener("click", () => saveCloudBackupSettings(false));
+  $("#btnTestCloudBackup")?.addEventListener("click", handleCloudTest);
+  $("#btnUploadCloudBackup")?.addEventListener("click", handleCloudUpload);
+  $("#btnRestoreCloudMerge")?.addEventListener("click", () => handleCloudRestore("merge"));
+  $("#btnRestoreCloudReplace")?.addEventListener("click", () => handleCloudRestore("replace"));
+  $("#btnClearCloudSecrets")?.addEventListener("click", async () => {
+    if (!confirm("Kayıtlı tüm bulut parolaları, token'ları ve bağlantıları temizlensin mi?")) return;
+    await api("/api/backup/cloud/settings", {
+      method: "PUT",
+      body: JSON.stringify({ settings: { clear_secrets: true } }),
+    });
+    await loadCloudBackupSettings();
+    toast("Bulut anahtarları temizlendi ve özellik kapatıldı.", "info");
+  });
+
+  $("#btnRefreshLogs")?.addEventListener("click", loadSystemLogs);
+  $("#btnDownloadLogs")?.addEventListener("click", () => {
+    window.location.href = "/api/logs/download";
+  });
+  $("#btnClearLogs")?.addEventListener("click", clearSystemLogs);
+  $("#btnSaveLogSettings")?.addEventListener("click", saveLogSettings);
+  $("#logsLevelFilter")?.addEventListener("change", loadSystemLogs);
+  $("#logsCategoryFilter")?.addEventListener("change", loadSystemLogs);
+  $("#logsSearchInput")?.addEventListener("input", () => loadSystemLogs());
   $("#btnSeedSamples").addEventListener("click", seedSampleData);
   $("#btnLaunchWidgetSettings").addEventListener("click", launchDesktopWidget);
   $("#btnShutdownApp").addEventListener("click", shutdownServer);
 }
 
-export { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
+export { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };

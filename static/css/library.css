@@ -689,6 +689,564 @@
   overflow: hidden;
 }
 
+.card-meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.card-plat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--card-accent, var(--accent)) 15%, rgba(15, 23, 42, 0.7));
+  border: 1px solid color-mix(in srgb, var(--card-accent, var(--accent)) 36%, transparent);
+  color: #e2e8f0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-genre-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6.5px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.11);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.card-genre-more {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-dim);
+  padding: 1px 4px;
+}
+
+.qt-chip.is-picked {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+/* ============================================================
+   Basit / Gelişmiş Mod & HLTB / Alt Puan / Boss-Bölüm / OST
+   ============================================================ */
+
+.entry-modal-head-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.entry-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 99px;
+  background: rgba(9, 13, 22, 0.78);
+  border: 1px solid var(--border-strong);
+}
+
+.ems-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: none;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.ems-btn:hover { color: var(--text-main); }
+
+.ems-btn.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(168, 85, 247, 0.26));
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.22);
+}
+
+.ems-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
+
+.modal-card.is-advanced {
+  max-width: 980px;
+}
+
+.entry-right-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.adv-left-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(11, 17, 29, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.adv-left-sum-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.adv-left-sum-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.adv-sum-chip {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 4px 7px;
+  border-radius: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.adv-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: rgba(11, 17, 29, 0.72);
+  border: 1px solid var(--border);
+}
+
+.adv-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 5px;
+  border-radius: 11px;
+  background: rgba(9, 13, 22, 0.75);
+  border: 1px solid var(--border-strong);
+}
+
+.adv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6.5px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.2px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.adv-tab:hover {
+  color: var(--text-main);
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.adv-tab.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.2));
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #fff;
+}
+
+.adv-custom-crit-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px dashed var(--border-strong);
+}
+
+.adv-sub-row.is-custom {
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
+.adv-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.26);
+  color: #e0f2fe;
+}
+
+.adv-pane {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.adv-pane.active { display: flex; }
+
+.adv-pane-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.adv-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* HLTB Panel */
+.hltb-matches-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid var(--border);
+}
+
+.hltb-match-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.hltb-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.hltb-num-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.hltb-style-row,
+.adv-struct-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hltb-style-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.hltb-style-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hltb-compare-box {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: rgba(9, 13, 22, 0.72);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hltb-empty-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.hltb-cmp-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hltb-bar-row {
+  display: grid;
+  grid-template-columns: 165px 1fr 62px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.hltb-bar-lbl { color: var(--text-muted); font-weight: 600; }
+.hltb-bar-val { text-align: right; color: var(--text-main); font-size: 12.5px; }
+
+.hltb-bar-track {
+  height: 10px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.hltb-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+
+.hltb-bar-fill.mine { background: linear-gradient(90deg, #38bdf8, #a855f7); }
+.hltb-bar-fill.avg  { background: linear-gradient(90deg, #f59e0b, #fb923c); }
+
+.hltb-verdict {
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.hltb-verdict.faster   { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.38); color: #a7f3d0; }
+.hltb-verdict.match    { background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); color: #bae6fd; }
+.hltb-verdict.explorer { background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.38); color: #e9d5ff; }
+.hltb-verdict.neutral  { background: rgba(148, 163, 184, 0.08); border: 1px solid var(--border); color: var(--text-muted); }
+
+.hltb-source-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* Sub-Ratings Grid */
+.adv-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 14px;
+}
+
+.adv-sub-row {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.adv-sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.adv-sub-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.adv-sub-val {
+  font-size: 13px;
+  font-weight: 800;
+  min-width: 28px;
+  text-align: right;
+}
+
+/* Boss/Chapter & OST Add Cards and Lists */
+.adv-fav-shelf {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(250, 204, 21, 0.09);
+  border: 1px solid rgba(250, 204, 21, 0.32);
+}
+
+.adv-fav-shelf-lbl {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.adv-fav-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(250, 204, 21, 0.16);
+  color: #fef08a;
+}
+
+.adv-add-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.adv-add-grid-hl {
+  display: grid;
+  grid-template-columns: 1.8fr 0.7fr 1fr 0.75fr;
+  gap: 8px;
+}
+
+.adv-ost-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 8px;
+}
+
+.adv-add-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adv-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.adv-item-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.adv-item-card.is-fav {
+  border-color: rgba(250, 204, 21, 0.42);
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.06), var(--bg-card));
+}
+
+.adv-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adv-item-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.adv-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.adv-star-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 15px;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.adv-star-btn.lit { color: #facc15; text-shadow: 0 0 8px rgba(250, 204, 21, 0.55); }
+
+.adv-mini-score {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: rgba(9, 13, 22, 0.65);
+}
+
+.adv-mini-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.13);
+  color: #cbd5e1;
+}
+
+.adv-item-comment {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  padding-left: 24px;
+}
+
+@media (max-width: 780px) {
+  .hltb-inputs-grid,
+  .adv-sub-grid,
+  .adv-add-grid-hl,
+  .adv-ost-grid {
+    grid-template-columns: 1fr;
+  }
+  .hltb-bar-row {
+    grid-template-columns: 120px 1fr 52px;
+  }
+}
+
 .card-dates {
   font-size: 11.5px;
   color: var(--text-muted);

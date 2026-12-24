@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
 APP_NAME = "Medya Günlüğü"
+APP_VERSION = "2.5.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47821
 
@@ -22,14 +25,73 @@ MAL_OAUTH_CALLBACK_PORT = 47829
 MAL_OAUTH_CALLBACK_PATH = "/callback"
 MAL_DEFAULT_REDIRECT_URI = f"http://{MAL_OAUTH_CALLBACK_HOST}:{MAL_OAUTH_CALLBACK_PORT}{MAL_OAUTH_CALLBACK_PATH}"
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-STATIC_DIR = BASE_DIR / "static"
-DATA_DIR = BASE_DIR / "data"
-COVERS_DIR = DATA_DIR / "covers"
-GIFS_DIR = DATA_DIR / "gifs"
-PLUGINS_BUILTIN_DIR = BASE_DIR / "plugins"
-PLUGINS_USER_DIR = DATA_DIR / "plugins"
-DB_PATH = DATA_DIR / "media_tracker.db"
+
+def resolve_runtime_paths(
+    *,
+    is_frozen: bool | None = None,
+    meipass: str | Path | None = None,
+    executable: str | Path | None = None,
+    source_root: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """
+    Kaynak kod (Python), Portable (.exe + portable.flag) ve Kurulu (Setup .exe) modları
+    için salt-okunur paket dizinini ve yazılabilir veri dizinini otomatik belirler.
+    """
+    frozen = bool(getattr(sys, "frozen", False)) if is_frozen is None else bool(is_frozen)
+    env_map = os.environ if env is None else env
+    src_root = source_root if source_root is not None else Path(__file__).resolve().parent.parent
+
+    if not frozen:
+        return {
+            "is_frozen": False,
+            "is_portable": True,
+            "base_dir": src_root,
+            "bundle_dir": src_root,
+            "app_dir": src_root,
+            "data_dir": src_root / "data",
+        }
+
+    exe_path = Path(executable if executable is not None else sys.executable).resolve()
+    app_dir = exe_path.parent
+    raw_meipass = meipass if meipass is not None else getattr(sys, "_MEIPASS", None)
+    bundle_dir = Path(raw_meipass).resolve() if raw_meipass else app_dir
+
+    portable_marker = (app_dir / "portable.flag").is_file() or str(env_map.get("MEDYA_PORTABLE", "")).strip() == "1"
+    if portable_marker:
+        data_dir = app_dir / "data"
+    else:
+        local_app = env_map.get("LOCALAPPDATA")
+        if local_app:
+            data_dir = Path(local_app) / "MedyaGunlugu" / "data"
+        else:
+            data_dir = Path.home() / ".local" / "share" / "MedyaGunlugu" / "data"
+
+    return {
+        "is_frozen": True,
+        "is_portable": portable_marker,
+        "base_dir": bundle_dir,
+        "bundle_dir": bundle_dir,
+        "app_dir": app_dir,
+        "data_dir": data_dir,
+    }
+
+
+_PATHS = resolve_runtime_paths()
+IS_FROZEN: bool = _PATHS["is_frozen"]
+IS_PORTABLE: bool = _PATHS["is_portable"]
+BASE_DIR: Path = _PATHS["base_dir"]
+BUNDLE_DIR: Path = _PATHS["bundle_dir"]
+APP_DIR: Path = _PATHS["app_dir"]
+STATIC_DIR: Path = BUNDLE_DIR / "static"
+DATA_DIR: Path = _PATHS["data_dir"]
+COVERS_DIR: Path = DATA_DIR / "covers"
+GIFS_DIR: Path = DATA_DIR / "gifs"
+PLUGINS_BUILTIN_DIR: Path = BUNDLE_DIR / "plugins"
+PLUGINS_USER_DIR: Path = DATA_DIR / "plugins"
+LOGS_DIR: Path = DATA_DIR / "logs"
+LOG_FILE: Path = LOGS_DIR / "app.log"
+DB_PATH: Path = DATA_DIR / "media_tracker.db"
 
 VALID_CATEGORIES = {"game", "movie", "series", "anime", "manga", "book", "youtube"}
 VALID_STATUSES = {"in_progress", "completed", "planned", "on_hold", "dropped"}

@@ -88,6 +88,7 @@ function renderGithubHeatmap() {
   const year = calState.year;
   const actMap = calState.data?.activity_days || {};
   const schedMap = calState.data?.scheduled_days || {};
+  const dramaMap = calState.data?.drama_days || {};
   const todayIso = calState.data?.today || todayStr();
 
   const jan1 = new Date(year, 0, 1);
@@ -103,6 +104,7 @@ function renderGithubHeatmap() {
   while (cursor <= dec31) {
     const dt = isoDate(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
     const dayScheds = schedMap[dt] || [];
+    const dayDramas = dramaMap[dt] || [];
     cells.push({
       empty: false,
       date: dt,
@@ -111,6 +113,7 @@ function renderGithubHeatmap() {
       actCount: (actMap[dt] || []).length,
       schedCount: dayScheds.length,
       hasHighSched: dayScheds.some((s) => s.priority === "high"),
+      dramaCount: dayDramas.length,
     });
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -140,12 +143,14 @@ function renderGithubHeatmap() {
       "gh-cell",
       `lvl-${lvl}`,
       c.schedCount > 0 ? (c.hasHighSched ? "has-high-sched" : "has-sched") : "",
+      c.dramaCount > 0 ? "has-drama" : "",
       c.date === todayIso ? "is-today" : "",
       c.date === calState.selectedDate ? "selected" : "",
     ].filter(Boolean).join(" ");
     const tipParts = [formatDateTR(c.date)];
     tipParts.push(c.actCount > 0 ? `${c.actCount} aktivite` : "Aktivite yok");
     if (c.schedCount > 0) tipParts.push(`${c.hasHighSched ? "🔥 " : ""}${c.schedCount} çıkış/plan`);
+    if (c.dramaCount > 0) tipParts.push(`🔥 ${c.dramaCount} drama gelişmesi`);
     return `<button type="button" class="${cls}" data-cal-select="${c.date}" title="${esc(tipParts.join(" · "))}"></button>`;
   }).join("");
 
@@ -165,6 +170,7 @@ function renderMonthCalendar() {
   const m = calState.month;
   const actMap = calState.data?.activity_days || {};
   const schedMap = calState.data?.scheduled_days || {};
+  const dramaMap = calState.data?.drama_days || {};
   const todayIso = calState.data?.today || todayStr();
 
   $("#calMonthLabel").textContent = `${FULL_MONTHS_TR[m]} ${y}`;
@@ -199,6 +205,7 @@ function renderMonthCalendar() {
     const scheds = [...(schedMap[dt] || [])].sort(
       (a, b) => getPriorityMeta(b.priority).rank - getPriorityMeta(a.priority).rank
     );
+    const dramas = dramaMap[dt] || [];
     const hasHigh = scheds.some((s) => s.priority === "high");
     const lvl = activityLevel(acts.length);
 
@@ -208,13 +215,21 @@ function renderMonthCalendar() {
       dt === todayIso ? "is-today" : "",
       dt === calState.selectedDate ? "selected" : "",
       hasHigh ? "has-high-release" : "",
+      dramas.length > 0 ? "has-drama-day" : "",
     ].filter(Boolean).join(" ");
 
-    const markersHtml = scheds.slice(0, 2).map((s) => {
+    const combinedChips = [];
+    for (const s of scheds.slice(0, 2)) {
       const cat = CATEGORIES[s.category] || CATEGORIES.game;
       const isHigh = s.priority === "high";
-      return `<span class="cal-mini-chip ${isHigh ? "prio-high" : ""}" style="--mc:${cat.color}" title="${esc(s.title)}">${isHigh ? "🔥" : cat.icon} ${esc(s.title)}</span>`;
-    }).join("") + (scheds.length > 2 ? `<span style="font-size:9.5px;color:var(--text-dim)">+${scheds.length - 2} daha</span>` : "");
+      combinedChips.push(`<span class="cal-mini-chip ${isHigh ? "prio-high" : ""}" style="--mc:${cat.color}" title="${esc(s.title)}">${isHigh ? "🔥" : cat.icon} ${esc(s.title)}</span>`);
+    }
+    if (dramas.length && combinedChips.length < 2) {
+      const d0 = dramas[0];
+      combinedChips.push(`<span class="cal-mini-chip drama-chip" style="--mc:#f43f5e" title="${esc(d0.drama_title)}: ${esc(d0.title)}">${d0.stage_icon} ${esc(d0.drama_title)}</span>`);
+    }
+    const extraCount = (scheds.length + dramas.length) - combinedChips.length;
+    const markersHtml = combinedChips.join("") + (extraCount > 0 ? `<span style="font-size:9.5px;color:var(--text-dim)">+${extraCount} daha</span>` : "");
 
     html.push(`
       <button type="button" class="${cls}" data-cal-select="${dt}">
@@ -254,13 +269,16 @@ function renderSelectedDayPanel() {
   const dt = calState.selectedDate;
   const acts = calState.data?.activity_days?.[dt] || [];
   const scheds = calState.data?.scheduled_days?.[dt] || [];
+  const dramas = calState.data?.drama_days?.[dt] || [];
 
   $("#calSelectedDayTitle").textContent = `📌 ${formatDateTR(dt)}`;
-  $("#calSelectedDaySub").textContent = `${acts.length} aktivite · ${scheds.length} çıkış / plan`;
+  const subBits = [`${acts.length} aktivite`, `${scheds.length} çıkış / plan`];
+  if (dramas.length) subBits.push(`🔥 ${dramas.length} drama`);
+  $("#calSelectedDaySub").textContent = subBits.join(" · ");
 
   const wrap = $("#calDayContent");
-  if (!acts.length && !scheds.length) {
-    wrap.innerHTML = `<div style="color:var(--text-muted);font-size:12.5px;padding:12px 4px">Bu gün için kayıtlı aktivite veya yaklaşan çıkış yok. <strong>+ Bu Güne Ekle</strong> ile yeni bir çıkış/hatırlatıcı ekleyebilirsin.</div>`;
+  if (!acts.length && !scheds.length && !dramas.length) {
+    wrap.innerHTML = `<div style="color:var(--text-muted);font-size:12.5px;padding:12px 4px">Bu gün için kayıtlı aktivite, çıkış veya drama gelişmesi yok. <strong>+ Bu Güne Ekle</strong> ile yeni bir çıkış/hatırlatıcı ekleyebilirsin.</div>`;
     return;
   }
 
@@ -314,6 +332,26 @@ function renderSelectedDayPanel() {
           </div>
         </div>`;
     }).join("");
+  }
+
+  if (dramas.length) {
+    html += `<div class="cal-group-label" style="color:#fb7185">🔥 Drama &amp; Skandal Gelişmeleri</div>`;
+    html += dramas.map((dr) => `
+      <div class="cal-item-card clickable" style="--ic:${dr.stage_color || "#f43f5e"}" data-cal-open-drama="${dr.drama_id}">
+        <div class="cal-item-cover">
+          ${dr.drama_cover
+            ? `<img src="${esc(resolveCoverSrc(dr.drama_cover))}" alt="${esc(dr.drama_title)}" loading="lazy" />`
+            : `<div class="gen-poster" style="background:linear-gradient(135deg,#ea580c,#7f1d1d);padding:0;align-items:center;justify-content:center;font-size:16px">${dr.stage_icon}</div>`}
+        </div>
+        <div class="cal-item-info">
+          <div class="cal-item-title">${esc(dr.drama_title)} — ${esc(dr.title)}</div>
+          <div class="cal-item-sub">
+            <span style="color:${dr.stage_color || "#fb7185"};font-weight:700">${dr.stage_icon} ${esc(dr.stage_label)}</span>
+            ${dr.description ? `<span>· ${esc(dr.description.slice(0, 90))}</span>` : ""}
+          </div>
+        </div>
+        <div class="cal-item-actions"><span class="btn-ghost btn-xs">Dosyayı Aç ↗</span></div>
+      </div>`).join("");
   }
 
   wrap.innerHTML = html;
@@ -686,6 +724,12 @@ export function bindCalendarEvents() {
       const scheds = calState.data?.scheduled_days?.[calState.selectedDate] || [];
       const found = scheds.find((s) => s.source === "custom" && s.id === id);
       if (found) openCalendarEventModal(found);
+      return;
+    }
+
+    const openDrama = ev.target.closest("[data-cal-open-drama]");
+    if (openDrama) {
+      actions.openDramaDetail?.(Number(openDrama.dataset.calOpenDrama));
       return;
     }
 

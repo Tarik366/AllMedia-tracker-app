@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from .. import config, db, media_utils
+from .. import config, db, logger as app_logger, media_utils
 
 MAL_API_BASE = "https://api.myanimelist.net/v2"
 MAL_AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
@@ -832,6 +832,7 @@ def render_mal_oauth_callback_http_response(qs: dict[str, list[str]]) -> tuple[i
 
     if err:
         diag_entry = record_mal_oauth_callback_error(state, err, err_desc)
+        app_logger.warning("mal_sync", f"OAuth2 callback MAL hatası: {err} ({err_desc[:120]})")
         diag_msg = html.escape(str(diag_entry.get("diagnosis_tr") or err))
         safe_err = html.escape(err)
         html_page = (
@@ -845,6 +846,7 @@ def render_mal_oauth_callback_http_response(qs: dict[str, list[str]]) -> tuple[i
     try:
         res = complete_mal_oauth_callback(code, state)
         uname = html.escape(str(res.get("username") or "MyAnimeList"))
+        app_logger.info("mal_sync", f"OAuth2 bağlantısı tamamlandı (@{res.get('username') or 'MAL'}, kaynak={res.get('client_source') or '?'})")
         html_page = (
             "<!doctype html><html lang='tr'><meta charset='utf-8'>"
             "<body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:12px;text-align:center;padding:20px'>"
@@ -856,6 +858,7 @@ def render_mal_oauth_callback_http_response(qs: dict[str, list[str]]) -> tuple[i
         )
         return 200, html_page.encode("utf-8")
     except Exception as exc:
+        app_logger.error("mal_sync", f"OAuth2 callback başarısız: {exc}")
         safe_exc = html.escape(str(exc))
         html_page = (
             "<!doctype html><html lang='tr'><meta charset='utf-8'>"
@@ -1598,8 +1601,8 @@ def maybe_auto_push_entry_async(entry: dict[str, Any]) -> None:
             r = push_entry_to_mal(entry)
             if r.get("pushed"):
                 save_mal_sync_meta(source="api_v2_auto_push")
-        except Exception:
-            pass
+        except Exception as exc:
+            app_logger.warning("mal_sync", f"Otomatik MAL gönderimi başarısız ({entry.get('title', '')}): {exc}")
 
     threading.Thread(target=_worker, daemon=True).start()
 
@@ -1955,6 +1958,10 @@ def sync_mal_bidirectional(
         if pushed > 0:
             save_mal_sync_meta(username=str(pull_res.get("username") or ""), source="api_v2_oauth")
 
+    app_logger.info(
+        "mal_sync",
+        f"2 yönlü eşitleme tamamlandı: +{pull_res.get('added', 0)} yeni, ~{pull_res.get('updated', 0)} güncel, ⬆️{pushed} gönderildi (hata={push_failed}).",
+    )
     return {
         **pull_res,
         "pushed": pushed,

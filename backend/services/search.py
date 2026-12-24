@@ -50,6 +50,101 @@ QUARTER_MAP = {
     4: (10, "4. Çeyrek (Q4)"),
 }
 
+GENRE_TR_MAP: dict[str, str] = {
+    "action": "Aksiyon",
+    "adventure": "Macera",
+    "rpg": "RPG",
+    "role-playing": "RPG",
+    "role playing": "RPG",
+    "role-playing games": "RPG",
+    "simulation": "Simülasyon",
+    "strategy": "Strateji",
+    "indie": "Bağımsız",
+    "racing": "Yarış",
+    "sports": "Spor",
+    "casual": "Gündelik",
+    "massively multiplayer": "MMO",
+    "mmo": "MMO",
+    "free to play": "Ücretsiz",
+    "free-to-play": "Ücretsiz",
+    "shooter": "FPS / Nişancı",
+    "fps": "FPS",
+    "fighting": "Dövüş",
+    "platformer": "Platform",
+    "puzzle": "Bulmaca",
+    "horror": "Korku",
+    "survival": "Hayatta Kalma",
+    "sci-fi": "Bilim Kurgu",
+    "science fiction": "Bilim Kurgu",
+    "fantasy": "Fantastik",
+    "drama": "Dram",
+    "comedy": "Komedi",
+    "romance": "Romantik",
+    "mystery": "Gizem",
+    "thriller": "Gerilim",
+    "crime": "Suç",
+    "animation": "Animasyon",
+    "documentary": "Belgesel",
+    "family": "Aile",
+    "history": "Tarih",
+    "historical": "Tarih",
+    "war": "Savaş",
+    "music": "Müzik",
+    "musical": "Müzikal",
+    "slice of life": "Günlük Yaşam",
+    "supernatural": "Doğaüstü",
+    "psychological": "Psikolojik",
+    "mecha": "Mecha",
+    "seinen": "Seinen",
+    "shounen": "Shounen",
+    "shoujo": "Shoujo",
+    "isekai": "Isekai",
+    "ecchi": "Ecchi",
+    "fiction": "Kurgu",
+    "biography": "Biyografi",
+    "philosophy": "Felsefe",
+    "cyberpunk": "Cyberpunk",
+    "stealth": "Gizlilik",
+    "open world": "Açık Dünya",
+    "flight": "Uçuş",
+    "tactical": "Taktik",
+    "visual novel": "Görsel Roman",
+    "roguelike": "Roguelike",
+    "metroidvania": "Metroidvania",
+    "souls-like": "Souls-like",
+    "action & adventure": "Aksiyon & Macera",
+    "sci-fi & fantasy": "Bilim Kurgu & Fantastik",
+}
+
+_SKIP_GENRES = {"early access", "utilities", "software training", "video production", "web publishing", "accounting", "animation & modeling", "design & illustration"}
+
+
+def normalize_genres(raw_list: Any, limit: int = 5) -> list[str]:
+    """İnternetten gelen tür/genre listesini temizleyip Türkçe karşılıklarıyla tekilleştirir."""
+    if isinstance(raw_list, str):
+        raw_list = [p.strip() for p in re.split(r"[,;/]+", raw_list) if p.strip()]
+    if not isinstance(raw_list, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_list:
+        raw_name = item.get("description") or item.get("name") if isinstance(item, dict) else str(item or "")
+        s = str(raw_name or "").strip()
+        if not s:
+            continue
+        low = s.lower()
+        if low in _SKIP_GENRES:
+            continue
+        mapped = GENRE_TR_MAP.get(low, s)
+        clean = mapped.strip()[:36]
+        k = clean.casefold()
+        if clean and k not in seen:
+            seen.add(k)
+            out.append(clean)
+            if len(out) >= limit:
+                break
+    return out
+
 
 def empty_release_info() -> dict[str, Any]:
     return {
@@ -662,6 +757,7 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
           startDate { year month day }
           nextAiringEpisode { airingAt episode }
           studios(isMain: true) { nodes { name } }
+          genres
         }
       }
     }
@@ -736,6 +832,7 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
                 "progress_unit": "bölüm",
                 "platform_meta": studios,
                 "synopsis": clean_synopsis_text(m.get("description")),
+                "genres": normalize_genres(m.get("genres") or []),
                 "external_id": ext_id,
                 **rel,
             }
@@ -887,23 +984,24 @@ def _fetch_steamgriddb_vertical_covers(
     return out
 
 
-def _fetch_steam_release_date(appid: int) -> tuple[dict[str, Any], str]:
+def _fetch_steam_release_date(appid: int) -> tuple[dict[str, Any], str, list[str]]:
     try:
         raw, _ = media_utils.fetch_url_bytes(
-            f"https://store.steampowered.com/api/appdetails?appids={appid}&filters=release_date,short_description&l=english",
+            f"https://store.steampowered.com/api/appdetails?appids={appid}&filters=release_date,short_description,genres&l=english",
             timeout=3.5,
         )
         data = json.loads(raw.decode("utf-8", errors="replace")).get(str(appid)) or {}
         if not data.get("success"):
-            return empty_release_info(), ""
+            return empty_release_info(), "", []
         inner = data.get("data") or {}
         rd = inner.get("release_date") or {}
         date_str = str(rd.get("date") or "").strip()
         desc = clean_synopsis_text(inner.get("short_description") or "")
+        genres = normalize_genres(inner.get("genres") or [])
         rel = parse_release_date_info(date_str, source="Steam") if date_str else empty_release_info()
-        return rel, desc
+        return rel, desc, genres
     except Exception:
-        return empty_release_info(), ""
+        return empty_release_info(), "", []
 
 
 def _load_optional_tmdb_creds() -> tuple[str, str]:
@@ -1005,6 +1103,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                         "progress_unit": "bölüm",
                         "platform_meta": studios,
                         "synopsis": clean_synopsis_text(item.get("synopsis")),
+                        "genres": normalize_genres(item.get("genres") or []),
                         "external_id": j_ext,
                         **rel,
                     }
@@ -1052,6 +1151,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                         "progress_unit": "bölüm",
                         "platform_meta": authors,
                         "synopsis": clean_synopsis_text(item.get("synopsis")),
+                        "genres": normalize_genres(item.get("genres") or []),
                         "external_id": jm_ext,
                         **rel,
                     }
@@ -1097,6 +1197,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                                 "progress_unit": "sayfa",
                                 "platform_meta": authors,
                                 "synopsis": clean_synopsis_text(info.get("description")),
+                                "genres": normalize_genres(info.get("categories") or []),
                                 **rel,
                             }
                         )
@@ -1130,6 +1231,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                                 "progress_unit": "sayfa",
                                 "platform_meta": authors,
                                 "synopsis": clean_synopsis_text(info.get("description")),
+                                "genres": normalize_genres(info.get("categories") or []),
                                 **rel,
                             }
                         )
@@ -1206,6 +1308,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                     "progress_unit": "bölüm",
                     "platform_meta": network,
                     "synopsis": clean_synopsis_text(show.get("summary")),
+                    "genres": normalize_genres(show.get("genres") or []),
                     **rel,
                 }
 
@@ -1258,6 +1361,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                             "progress_unit": "dk",
                             "platform_meta": director,
                             "synopsis": clean_synopsis_text(item.get("longDescription") or item.get("shortDescription")),
+                            "genres": normalize_genres([item.get("primaryGenreName")] if item.get("primaryGenreName") else []),
                             **rel,
                         }
                     )
@@ -1343,6 +1447,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
             horizontal_fallbacks: list[str] = []
             rel = empty_release_info()
             steam_syn = ""
+            steam_genres: list[str] = []
             used_hashed_steam = False
 
             if appid:
@@ -1373,13 +1478,14 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                             vertical_candidates.append(sv)
                             break
 
-                # Fallback to appdetails if StoreBrowse didn't give date or synopsis
-                if not rel.get("release_date") or not steam_syn:
-                    rd_fb, syn_fb = _fetch_steam_release_date(int(appid))
-                    if not rel.get("release_date") and rd_fb.get("release_date"):
-                        rel = rd_fb
-                    if not steam_syn and syn_fb:
-                        steam_syn = syn_fb
+                # Always enrich genres (and fallback date/synopsis) from Steam appdetails
+                rd_fb, syn_fb, genres_fb = _fetch_steam_release_date(int(appid))
+                if not rel.get("release_date") and rd_fb.get("release_date"):
+                    rel = rd_fb
+                if not steam_syn and syn_fb:
+                    steam_syn = syn_fb
+                if genres_fb:
+                    steam_genres = genres_fb
 
                 # Optional SteamGridDB 600x900 fallback by exact Steam AppID
                 if not vertical_candidates and sgdb_key:
@@ -1429,6 +1535,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                 "progress_unit": "saat",
                 "platform_meta": "PC",
                 "synopsis": steam_syn,
+                "genres": steam_genres,
                 "steam_appid": int(appid) if appid else None,
                 **rel,
             }
@@ -1472,8 +1579,44 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
             continue
         if not r.get("original_release_date"):
             r["original_release_date"] = format_flexible_from_info(r)
+        if "genres" not in r:
+            r["genres"] = []
         cleaned_out.append(r)
     return cleaned_out
+
+
+def fetch_media_genres(category: str, title: str) -> dict[str, Any]:
+    """Verilen eser adı ve kategori için internetten tür (genre) listesi çeker ve Türkçe normalize eder."""
+    q = str(title or "").strip()
+    if not q:
+        return {"genres": [], "tags": "", "source": ""}
+    cat = category if category in config.VALID_CATEGORIES else "game"
+
+    try:
+        items = search_online_media(cat, q)
+    except Exception:
+        items = []
+
+    best_genres: list[str] = []
+    source = ""
+    q_key = db.norm_title_key(q)
+    for it in items:
+        g = normalize_genres(it.get("genres") or [])
+        if not g:
+            continue
+        if db.norm_title_key(it.get("title") or "") == q_key or _titles_match_roughly(q, it.get("title") or ""):
+            best_genres = g
+            source = str(it.get("release_source") or it.get("subtitle") or "İnternet").split("·")[0].strip()
+            break
+        if not best_genres:
+            best_genres = g
+            source = str(it.get("release_source") or it.get("subtitle") or "İnternet").split("·")[0].strip()
+
+    return {
+        "genres": best_genres,
+        "tags": ", ".join(best_genres),
+        "source": source,
+    }
 
 
 def fetch_original_release_date(category: str, title: str) -> dict[str, Any]:

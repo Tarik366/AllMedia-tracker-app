@@ -85,6 +85,7 @@ def ensure_directories() -> None:
     config.COVERS_DIR.mkdir(parents=True, exist_ok=True)
     config.GIFS_DIR.mkdir(parents=True, exist_ok=True)
     config.PLUGINS_USER_DIR.mkdir(parents=True, exist_ok=True)
+    config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_db() -> sqlite3.Connection:
@@ -122,6 +123,7 @@ def init_db() -> None:
                     priority TEXT NOT NULL DEFAULT 'medium',
                     synopsis TEXT DEFAULT '',
                     release_date TEXT DEFAULT '',
+                    review_json TEXT DEFAULT '{}',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -164,6 +166,10 @@ def init_db() -> None:
                     runtime INTEGER DEFAULT 0,
                     is_filler INTEGER DEFAULT 0,
                     is_recap INTEGER DEFAULT 0,
+                    is_favorite INTEGER DEFAULT 0,
+                    sub_ratings_json TEXT DEFAULT '{}',
+                    tags TEXT DEFAULT '',
+                    is_spoiler INTEGER DEFAULT 0,
                     updated_at TEXT NOT NULL,
                     UNIQUE(entry_id, season, episode_number),
                     FOREIGN KEY(entry_id) REFERENCES entries(id) ON DELETE CASCADE
@@ -199,6 +205,44 @@ def init_db() -> None:
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_calendar_events_date ON calendar_events(event_date);
+
+                CREATE TABLE IF NOT EXISTS dramas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    summary TEXT DEFAULT '',
+                    platform TEXT NOT NULL DEFAULT 'youtube',
+                    parties TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'ongoing',
+                    severity INTEGER NOT NULL DEFAULT 3,
+                    start_date TEXT DEFAULT '',
+                    end_date TEXT DEFAULT '',
+                    cover_url TEXT DEFAULT '',
+                    tags TEXT DEFAULT '',
+                    favorite INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_dramas_status ON dramas(status);
+                CREATE INDEX IF NOT EXISTS idx_dramas_updated ON dramas(updated_at);
+
+                CREATE TABLE IF NOT EXISTS drama_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    drama_id INTEGER NOT NULL,
+                    stage TEXT NOT NULL DEFAULT 'origin',
+                    title TEXT NOT NULL,
+                    event_date TEXT DEFAULT '',
+                    description TEXT DEFAULT '',
+                    sources_json TEXT NOT NULL DEFAULT '[]',
+                    screenshots_json TEXT NOT NULL DEFAULT '[]',
+                    related_entry_id INTEGER DEFAULT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(drama_id) REFERENCES dramas(id) ON DELETE CASCADE,
+                    FOREIGN KEY(related_entry_id) REFERENCES entries(id) ON DELETE SET NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_drama_events_drama ON drama_events(drama_id, event_date, sort_order, id);
+                CREATE INDEX IF NOT EXISTS idx_drama_events_date ON drama_events(event_date);
                 """
             )
             # Safe migrations for pre-existing databases
@@ -210,6 +254,7 @@ def init_db() -> None:
                 ("priority", "TEXT NOT NULL DEFAULT 'medium'"),
                 ("synopsis", "TEXT DEFAULT ''"),
                 ("release_date", "TEXT DEFAULT ''"),
+                ("review_json", "TEXT DEFAULT '{}'"),
             ):
                 if col_name not in entry_cols:
                     conn.execute(f"ALTER TABLE entries ADD COLUMN {col_name} {col_def}")
@@ -229,6 +274,10 @@ def init_db() -> None:
                 ("runtime", "INTEGER DEFAULT 0"),
                 ("is_filler", "INTEGER DEFAULT 0"),
                 ("is_recap", "INTEGER DEFAULT 0"),
+                ("is_favorite", "INTEGER DEFAULT 0"),
+                ("sub_ratings_json", "TEXT DEFAULT '{}'"),
+                ("tags", "TEXT DEFAULT ''"),
+                ("is_spoiler", "INTEGER DEFAULT 0"),
             ):
                 if col_name not in ep_cols:
                     conn.execute(f"ALTER TABLE episodes ADD COLUMN {col_name} {col_def}")
@@ -240,8 +289,220 @@ def init_db() -> None:
 
 # -------------------- Row Serializers & Sanitizers --------------------
 
+VALID_REVIEW_PLAYSTYLES = {"main", "main_extra", "completionist"}
+VALID_STRUCTURE_MODES = {"bosses", "missions", "regions", "scenes", "arcs", "chapters"}
+
+
+def _clean_review_http_url(raw: Any, max_len: int = 800) -> str:
+    s = str(raw or "").strip()[:max_len]
+    if not s:
+        return ""
+    parsed = urllib.parse.urlparse(s)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    return s
+
+
+def sanitize_review_data(raw: Any) -> dict[str, Any]:
+    """Gelişmiş Mod verisini (HLTB, alt puanlar, boss/bölüm yorumları, OST listesi) güvenli şekilde doğrular."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = {}
+    if not isinstance(raw, dict):
+        return {}
+
+    out: dict[str, Any] = {}
+
+    # 1. HLTB data
+    raw_hltb = raw.get("hltb")
+    if isinstance(raw_hltb, dict):
+        def _clean_hours(v: Any) -> float:
+            try:
+                f = float(v or 0)
+            except (TypeError, ValueError):
+                return 0.0
+            return round(max(0.0, min(10000.0, f)), 1)
+
+        ps = str(raw_hltb.get("playstyle") or "main_extra").strip().lower()
+        if ps not in VALID_REVIEW_PLAYSTYLES:
+            ps = "main_extra"
+        try:
+            hid = int(raw_hltb.get("hltb_id") or 0)
+            hid = hid if hid > 0 else 0
+        except (TypeError, ValueError):
+            hid = 0
+        hltb_clean = {
+            "main_hours": _clean_hours(raw_hltb.get("main_hours")),
+            "main_extra_hours": _clean_hours(raw_hltb.get("main_extra_hours")),
+            "completionist_hours": _clean_hours(raw_hltb.get("completionist_hours")),
+            "playstyle": ps,
+            "game_name": str(raw_hltb.get("game_name") or "").strip()[:200],
+            "hltb_id": hid,
+            "hltb_url": _clean_review_http_url(raw_hltb.get("hltb_url")),
+            "source": str(raw_hltb.get("source") or "").strip()[:60],
+        }
+        if any(hltb_clean[k] > 0 for k in ("main_hours", "main_extra_hours", "completionist_hours")) or hltb_clean["hltb_id"]:
+            out["hltb"] = hltb_clean
+
+    # 2. Sub-ratings (0..10)
+    raw_sr = raw.get("sub_ratings")
+    if isinstance(raw_sr, dict):
+        sr_clean: dict[str, float] = {}
+        for k, v in raw_sr.items():
+            key = str(k or "").strip().lower()
+            if not re.fullmatch(r"[a-z0-9_]{1,32}", key):
+                continue
+            try:
+                score = round(max(0.0, min(10.0, float(v or 0))), 1)
+            except (TypeError, ValueError):
+                continue
+            if score > 0:
+                sr_clean[key] = score
+        if sr_clean:
+            out["sub_ratings"] = sr_clean
+
+    # 3. Structure mode
+    smode = str(raw.get("structure_mode") or "").strip().lower()
+    if smode in VALID_STRUCTURE_MODES:
+        out["structure_mode"] = smode
+
+    # 4. Boss / Mission / Region / Scene Highlights
+    raw_hl = raw.get("highlights")
+    if isinstance(raw_hl, list):
+        hl_clean: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_hl[:100]):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()[:160]
+            if not name:
+                continue
+            try:
+                rating = round(max(0.0, min(10.0, float(item.get("rating") or 0))), 1)
+            except (TypeError, ValueError):
+                rating = 0.0
+            try:
+                attempts = max(0, min(99999, int(item.get("attempts") or 0)))
+            except (TypeError, ValueError):
+                attempts = 0
+            hl_clean.append(
+                {
+                    "id": str(item.get("id") or f"hl_{idx}_{int(time.time())}").strip()[:64],
+                    "kind": str(item.get("kind") or "boss").strip().lower()[:24],
+                    "name": name,
+                    "rating": rating,
+                    "difficulty": str(item.get("difficulty") or "").strip()[:40],
+                    "attempts": attempts,
+                    "favorite": bool(item.get("favorite")),
+                    "comment": str(item.get("comment") or "").strip()[:1500],
+                }
+            )
+        if hl_clean:
+            out["highlights"] = hl_clean
+
+    # 5. Favorite Soundtracks (OST / OP / ED)
+    raw_ost = raw.get("soundtracks")
+    if isinstance(raw_ost, list):
+        ost_clean: list[dict[str, Any]] = []
+        valid_ost_kinds = {"ost", "op", "ed", "insert", "theme"}
+        for idx, item in enumerate(raw_ost[:60]):
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()[:180]
+            if not title:
+                continue
+            kind = str(item.get("kind") or "ost").strip().lower()
+            if kind not in valid_ost_kinds:
+                kind = "ost"
+            ost_clean.append(
+                {
+                    "id": str(item.get("id") or f"ost_{idx}_{int(time.time())}").strip()[:64],
+                    "title": title,
+                    "kind": kind,
+                    "url": _clean_review_http_url(item.get("url")),
+                    "note": str(item.get("note") or "").strip()[:500],
+                    "favorite": bool(item.get("favorite")),
+                }
+            )
+        if ost_clean:
+            out["soundtracks"] = ost_clean
+
+    # 6. Game Play Profile (difficulty, completion style, DLC)
+    raw_prof = raw.get("play_profile")
+    if isinstance(raw_prof, dict):
+        diff = str(raw_prof.get("difficulty") or "").strip()[:48]
+        comp = str(raw_prof.get("completion_type") or "").strip()[:48]
+        dlc_inc = bool(raw_prof.get("dlc_included"))
+        dlc_note = str(raw_prof.get("dlc_note") or "").strip()[:240]
+        if diff or comp or dlc_inc or dlc_note:
+            out["play_profile"] = {
+                "difficulty": diff,
+                "completion_type": comp,
+                "dlc_included": dlc_inc,
+                "dlc_note": dlc_note,
+            }
+
+    # 7. Custom User Sub-Rating Criteria (e.g. Co-op, Mod Support, Replayability)
+    raw_cc = raw.get("custom_criteria")
+    if isinstance(raw_cc, list):
+        cc_clean: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_cc[:12]):
+            if not isinstance(item, dict):
+                continue
+            lbl = str(item.get("label") or "").strip()[:60]
+            if not lbl:
+                continue
+            try:
+                sc = round(max(0.0, min(10.0, float(item.get("score") or 0))), 1)
+            except (TypeError, ValueError):
+                sc = 0.0
+            cc_clean.append(
+                {
+                    "id": str(item.get("id") or f"cc_{idx}_{int(time.time())}").strip()[:48],
+                    "icon": str(item.get("icon") or "⭐").strip()[:8],
+                    "label": lbl,
+                    "score": sc,
+                }
+            )
+        if cc_clean:
+            out["custom_criteria"] = cc_clean
+
+    return out
+
+
+def sanitize_episode_sub_ratings(raw: Any) -> dict[str, float]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for k, v in raw.items():
+        key = str(k or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{1,32}", key):
+            continue
+        try:
+            score = round(max(0.0, min(10.0, float(v or 0))), 1)
+        except (TypeError, ValueError):
+            continue
+        if score > 0:
+            out[key] = score
+    return out
+
+
 def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     keys = set(row.keys())
+    review_obj: dict[str, Any] = {}
+    if "review_json" in keys and row["review_json"]:
+        try:
+            parsed_rv = json.loads(row["review_json"])
+            if isinstance(parsed_rv, dict):
+                review_obj = parsed_rv
+        except Exception:
+            review_obj = {}
     return {
         "id": row["id"],
         "title": row["title"],
@@ -263,6 +524,7 @@ def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "priority": (row["priority"] or "medium") if "priority" in keys else "medium",
         "synopsis": (row["synopsis"] or "") if "synopsis" in keys else "",
         "release_date": (row["release_date"] or "") if "release_date" in keys else "",
+        "review": review_obj,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -354,11 +616,23 @@ def sanitize_entry_payload(data: dict[str, Any], partial: bool = False) -> dict[
     if not partial or "release_date" in data:
         out["release_date"] = parse_flexible_release_date(data.get("release_date", ""), strict=True)
 
+    if not partial or "review" in data or "review_json" in data:
+        raw_rev = data.get("review") if "review" in data else data.get("review_json")
+        out["review_json"] = json.dumps(sanitize_review_data(raw_rev), ensure_ascii=False)
+
     return out
 
 
 def episode_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
     keys = set(r.keys())
+    sub_r: dict[str, float] = {}
+    if "sub_ratings_json" in keys and r["sub_ratings_json"]:
+        try:
+            parsed = json.loads(r["sub_ratings_json"])
+            if isinstance(parsed, dict):
+                sub_r = parsed
+        except Exception:
+            sub_r = {}
     return {
         "id": r["id"],
         "entry_id": r["entry_id"],
@@ -372,6 +646,10 @@ def episode_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
         "runtime": int(r["runtime"] or 0) if "runtime" in keys else 0,
         "is_filler": bool(r["is_filler"]) if "is_filler" in keys else False,
         "is_recap": bool(r["is_recap"]) if "is_recap" in keys else False,
+        "is_favorite": bool(r["is_favorite"]) if "is_favorite" in keys else False,
+        "sub_ratings": sub_r,
+        "tags": (r["tags"] or "") if "tags" in keys else "",
+        "is_spoiler": bool(r["is_spoiler"]) if "is_spoiler" in keys else False,
         "updated_at": r["updated_at"],
     }
 

@@ -3,10 +3,31 @@
    ============================================================ */
 
 import {
-  CATEGORIES, AWARD_TEMPLATES, state, $, esc, todayStr, formatDateTR,
+  CATEGORIES, DRAMA_CAT_META, AWARD_TEMPLATES, state, $, esc, todayStr, formatDateTR,
   entryYear, formatNumber, getInitials, resolveCoverSrc, renderPosterHtml,
   loadImageForCanvas, drawRoundedRect, toast, api, actions,
 } from "./core.js";
+import { dramaToVirtualItem } from "./dramas.js";
+
+function getAllAwardItems() {
+  return [...state.entries, ...(state.dramas || []).map(dramaToVirtualItem)];
+}
+
+function buildAwardItemMap() {
+  return new Map(getAllAwardItems().map((item) => [String(item.id), item]));
+}
+
+function getAwardCatMeta(category) {
+  return category === "drama" ? DRAMA_CAT_META : (CATEGORIES[category] || CATEGORIES.game);
+}
+
+function parseAwardRefId(raw) {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const s = String(raw);
+  if (s.startsWith("drama:")) return s;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 /* -------------------- Personal Awards (Game Awards Style) -------------------- */
 
@@ -95,7 +116,7 @@ function scheduleAwardsSave() {
 
 function renderAwardsGrid() {
   const grid = $("#awardsGrid");
-  const entryMap = new Map(state.entries.map((e) => [e.id, e]));
+  const entryMap = buildAwardItemMap();
 
   if (!state.awardsItems.length) {
     grid.innerHTML = `
@@ -116,14 +137,17 @@ function renderAwardsGrid() {
   }
 
   grid.innerHTML = state.awardsItems.map((aw, idx) => {
-    const winner = aw.winner_id ? entryMap.get(aw.winner_id) : null;
+    const winner = aw.winner_id !== null && aw.winner_id !== undefined ? entryMap.get(String(aw.winner_id)) : null;
     const nominees = (aw.nominee_ids || [])
-      .map((id) => entryMap.get(id))
-      .filter((e) => e && e.id !== aw.winner_id);
+      .map((id) => entryMap.get(String(id)))
+      .filter((e) => e && String(e.id) !== String(aw.winner_id));
 
     let winnerHtml = "";
     if (winner) {
-      const cat = CATEGORIES[winner.category];
+      const cat = getAwardCatMeta(winner.category);
+      const scoreBadge = winner.is_drama
+        ? `<span class="rating-badge">${"🔥".repeat(Math.max(1, Math.min(5, winner.severity || 3)))}</span>`
+        : (winner.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(winner.rating)}</span>` : "");
       winnerHtml = `
         <div class="award-winner-box" data-edit-award="${esc(aw.id)}">
           <div class="award-winner-poster">${renderPosterHtml(winner, true)}</div>
@@ -132,7 +156,7 @@ function renderAwardsGrid() {
             <div class="award-winner-name">${esc(winner.title)}</div>
             <div class="award-winner-meta">
               <span style="color:${cat.color}">${cat.icon} ${cat.singular}</span>
-              ${winner.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(winner.rating)}</span>` : ""}
+              ${scoreBadge}
               ${winner.end_date ? `<span>📅 ${formatDateTR(winner.end_date)}</span>` : ""}
             </div>
             ${aw.note ? `<div class="award-winner-note">“${esc(aw.note)}”</div>` : ""}
@@ -293,10 +317,13 @@ function updateAwardPickerTabs() {
 }
 
 function renderAwardEntryPicker() {
-  const entryMap = new Map(state.entries.map((e) => [e.id, e]));
-  const winner = state.awardDraftWinnerId ? entryMap.get(state.awardDraftWinnerId) : null;
+  const allItems = getAllAwardItems();
+  const entryMap = buildAwardItemMap();
+  const winner = state.awardDraftWinnerId !== null && state.awardDraftWinnerId !== undefined
+    ? entryMap.get(String(state.awardDraftWinnerId))
+    : null;
   const nomNames = state.awardDraftNomineeIds
-    .map((id) => entryMap.get(id)?.title)
+    .map((id) => entryMap.get(String(id))?.title)
     .filter(Boolean);
 
   const summaryEl = $("#awSelectedSummary");
@@ -316,12 +343,12 @@ function renderAwardEntryPicker() {
     ? state.awardsListKey.slice(5)
     : null;
 
-  const filtered = state.entries.filter((e) => {
+  const filtered = allItems.filter((e) => {
     if (catFilter !== "all" && e.category !== catFilter) return false;
     if (onlyYear && entryYear(e) !== onlyYear) return false;
     if (q && !`${e.title} ${e.platform_meta}`.toLowerCase().includes(q)) return false;
     return true;
-  }).sort((a, b) => (b.rating - a.rating) || b.id - a.id);
+  }).sort((a, b) => (b.rating - a.rating) || String(b.id).localeCompare(String(a.id)));
 
   const grid = $("#awEntryPickerGrid");
   if (!filtered.length) {
@@ -330,33 +357,36 @@ function renderAwardEntryPicker() {
   }
 
   grid.innerHTML = filtered.map((e) => {
-    const cat = CATEGORIES[e.category];
-    const isWinner = state.awardDraftWinnerId === e.id;
-    const isNominee = state.awardDraftNomineeIds.includes(e.id);
+    const cat = getAwardCatMeta(e.category);
+    const isWinner = String(state.awardDraftWinnerId) === String(e.id);
+    const isNominee = state.awardDraftNomineeIds.some((nid) => String(nid) === String(e.id));
+    const subMetric = e.is_drama
+      ? ` · ${"🔥".repeat(Math.max(1, Math.min(5, e.severity || 3)))}`
+      : (e.rating > 0 ? ` · ★${formatNumber(e.rating)}` : "");
     return `
-      <button type="button" class="aw-pick-item ${isWinner ? "is-winner" : (isNominee ? "is-nominee" : "")}" data-pick-entry="${e.id}">
+      <button type="button" class="aw-pick-item ${isWinner ? "is-winner" : (isNominee ? "is-nominee" : "")}" data-pick-entry="${esc(String(e.id))}">
         <div class="aw-pick-thumb">${renderPosterHtml(e, true)}</div>
         <div class="aw-pick-info">
           <div class="aw-pick-title">${isWinner ? "👑 " : (isNominee ? "🎖️ " : "")}${esc(e.title)}</div>
-          <div class="aw-pick-sub">${cat.icon} ${cat.singular}${e.rating > 0 ? ` · ★${formatNumber(e.rating)}` : ""}</div>
+          <div class="aw-pick-sub">${cat.icon} ${cat.singular}${subMetric}</div>
         </div>
       </button>`;
   }).join("");
 
   grid.querySelectorAll("[data-pick-entry]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const eid = Number(btn.dataset.pickEntry);
+      const eid = parseAwardRefId(btn.dataset.pickEntry);
+      if (eid === null) return;
       if (state.awardModalMode === "winner") {
-        state.awardDraftWinnerId = state.awardDraftWinnerId === eid ? null : eid;
-        // Ensure winner is not duplicated in nominees list (or keep clean)
-        state.awardDraftNomineeIds = state.awardDraftNomineeIds.filter((id) => id !== eid);
+        state.awardDraftWinnerId = String(state.awardDraftWinnerId) === String(eid) ? null : eid;
+        state.awardDraftNomineeIds = state.awardDraftNomineeIds.filter((id) => String(id) !== String(eid));
       } else {
-        if (state.awardDraftWinnerId === eid) {
+        if (String(state.awardDraftWinnerId) === String(eid)) {
           toast("Bu yapım zaten Kazanan olarak seçili.", "info");
           return;
         }
-        if (state.awardDraftNomineeIds.includes(eid)) {
-          state.awardDraftNomineeIds = state.awardDraftNomineeIds.filter((id) => id !== eid);
+        if (state.awardDraftNomineeIds.some((id) => String(id) === String(eid))) {
+          state.awardDraftNomineeIds = state.awardDraftNomineeIds.filter((id) => String(id) !== String(eid));
         } else {
           state.awardDraftNomineeIds.push(eid);
         }
@@ -407,12 +437,12 @@ async function exportAwardsToPng() {
   btn.textContent = "⏳ Hazırlanıyor...";
 
   try {
-    const entryMap = new Map(state.entries.map((e) => [e.id, e]));
+    const entryMap = buildAwardItemMap();
     const imgCache = new Map();
     for (const aw of state.awardsItems) {
-      const w = aw.winner_id ? entryMap.get(aw.winner_id) : null;
-      if (w?.cover_url && !imgCache.has(w.id)) {
-        imgCache.set(w.id, await loadImageForCanvas(resolveCoverSrc(w.cover_url)));
+      const w = aw.winner_id !== null && aw.winner_id !== undefined ? entryMap.get(String(aw.winner_id)) : null;
+      if (w?.cover_url && !imgCache.has(String(w.id))) {
+        imgCache.set(String(w.id), await loadImageForCanvas(resolveCoverSrc(w.cover_url)));
       }
     }
 
@@ -516,7 +546,7 @@ async function exportAwardsToPng() {
       ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
       ctx.fillRect(x + 18, y + 50, CARD_W - 36, 1);
 
-      const winner = aw.winner_id ? entryMap.get(aw.winner_id) : null;
+      const winner = aw.winner_id !== null && aw.winner_id !== undefined ? entryMap.get(String(aw.winner_id)) : null;
       if (winner) {
         const px = x + 18;
         const py = y + 62;
@@ -526,7 +556,7 @@ async function exportAwardsToPng() {
         ctx.save();
         drawRoundedRect(ctx, px, py, pw, ph, 9);
         ctx.clip();
-        const img = imgCache.get(winner.id);
+        const img = imgCache.get(String(winner.id));
         if (img) {
           const ir = img.width / img.height;
           const cr = pw / ph;
@@ -535,7 +565,7 @@ async function exportAwardsToPng() {
           else { sh = img.width / cr; sy = (img.height - sh) / 2; }
           ctx.drawImage(img, sx, sy, sw, sh, px, py, pw, ph);
         } else {
-          const cat = CATEGORIES[winner.category] || CATEGORIES.game;
+          const cat = getAwardCatMeta(winner.category);
           const pg = ctx.createLinearGradient(px, py, px + pw, py + ph);
           pg.addColorStop(0, cat.grad[0]);
           pg.addColorStop(1, cat.grad[1]);
@@ -580,10 +610,13 @@ async function exportAwardsToPng() {
         ctx.fillText(wTitle, ix, py + 30);
 
         // Category & score
-        const cat = CATEGORIES[winner.category];
+        const cat = getAwardCatMeta(winner.category);
         ctx.fillStyle = "#94a3b8";
         ctx.font = "600 12.5px 'Segoe UI', sans-serif";
-        const metaLine = `${cat.icon} ${cat.singular}${winner.rating > 0 ? `   ·   ★ ${formatNumber(winner.rating)}/10` : ""}`;
+        const metricStr = winner.is_drama
+          ? `   ·   ${"🔥".repeat(Math.max(1, Math.min(5, winner.severity || 3)))} (${winner.severity}/5)`
+          : (winner.rating > 0 ? `   ·   ★ ${formatNumber(winner.rating)}/10` : "");
+        const metaLine = `${cat.icon} ${cat.singular}${metricStr}`;
         ctx.fillText(metaLine, ix, py + 58);
 
         // Note (up to 2 lines)
@@ -604,7 +637,7 @@ async function exportAwardsToPng() {
           ctx.fillText(`“${l1}${l2 ? "" : "”"}`, ix, py + 82);
           if (l2) ctx.fillText(`${l2}”`, ix, py + 99);
         } else {
-          const nomCount = (aw.nominee_ids || []).filter((nid) => nid !== aw.winner_id && entryMap.has(nid)).length;
+          const nomCount = (aw.nominee_ids || []).filter((nid) => String(nid) !== String(aw.winner_id) && entryMap.has(String(nid))).length;
           if (nomCount > 0) {
             ctx.fillStyle = "#64748b";
             ctx.font = "500 12px 'Segoe UI', sans-serif";
@@ -701,12 +734,12 @@ export function bindAwardsEvents() {
     const crownBtn = ev.target.closest("[data-crown-award]");
     if (crownBtn) {
       const aw = state.awardsItems.find((a) => a.id === crownBtn.dataset.crownAward);
-      const newWinnerId = Number(crownBtn.dataset.crownEntry);
-      if (aw && newWinnerId) {
+      const newWinnerId = parseAwardRefId(crownBtn.dataset.crownEntry);
+      if (aw && newWinnerId !== null) {
         const prevWinner = aw.winner_id;
         aw.winner_id = newWinnerId;
-        aw.nominee_ids = (aw.nominee_ids || []).filter((id) => id !== newWinnerId);
-        if (prevWinner && prevWinner !== newWinnerId && !aw.nominee_ids.includes(prevWinner)) {
+        aw.nominee_ids = (aw.nominee_ids || []).filter((id) => String(id) !== String(newWinnerId));
+        if (prevWinner !== null && prevWinner !== undefined && String(prevWinner) !== String(newWinnerId) && !aw.nominee_ids.some((id) => String(id) === String(prevWinner))) {
           aw.nominee_ids.push(prevWinner);
         }
         renderAwardsGrid();

@@ -46,12 +46,18 @@ def set_startup_enabled(enabled: bool) -> bool:
     target = get_startup_vbs_path()
     if enabled:
         target.parent.mkdir(parents=True, exist_ok=True)
-        widget_py = str((BASE_DIR / "widget.py").resolve()).replace('"', '""')
-        app_dir = str(BASE_DIR.resolve()).replace('"', '""')
+        if getattr(sys, "frozen", False):
+            exe_path = str(Path(sys.executable).resolve()).replace('"', '""')
+            app_dir = str(Path(sys.executable).resolve().parent).replace('"', '""')
+            run_cmd = f'"""{exe_path}"" --widget"'
+        else:
+            widget_py = str((BASE_DIR / "widget.py").resolve()).replace('"', '""')
+            app_dir = str(BASE_DIR.resolve()).replace('"', '""')
+            run_cmd = f'"pythonw ""{widget_py}"""'
         vbs = (
             'Set WshShell = CreateObject("WScript.Shell")\n'
             f'WshShell.CurrentDirectory = "{app_dir}"\n'
-            f'WshShell.Run "pythonw ""{widget_py}""", 0, False\n'
+            f'WshShell.Run {run_cmd}, 0, False\n'
         )
         target.write_text(vbs, encoding="utf-8")
         return True
@@ -336,12 +342,12 @@ def launch_edge_fallback(widget_url: str, cfg: dict[str, Any]) -> subprocess.Pop
     return None
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=WIDGET_WINDOW_TITLE)
     parser.add_argument("--host", default=main_app.DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=main_app.DEFAULT_PORT)
     parser.add_argument("--fallback", action="store_true", help="Edge mini pencere modunu zorla")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     cfg = load_saved_widget_config()
     base_url, own_httpd = ensure_backend_server(args.host, args.port)

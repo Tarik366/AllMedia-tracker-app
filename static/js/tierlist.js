@@ -3,11 +3,20 @@
    ============================================================ */
 
 import {
-  CATEGORIES, DEFAULT_TIERS, EXTRA_TIER_COLORS, state, $, $$, esc,
+  CATEGORIES, DRAMA_CAT_META, DEFAULT_TIERS, EXTRA_TIER_COLORS, state, $, $$, esc,
   todayStr, formatDateTR, entryYear, formatNumber, getInitials,
   resolveCoverSrc, renderPosterHtml, loadImageForCanvas, drawRoundedRect,
   toast, api, actions,
 } from "./core.js";
+import { dramaToVirtualItem } from "./dramas.js";
+
+function parseTierItemId(raw) {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const s = String(raw);
+  if (s.startsWith("drama:")) return s;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 /* -------------------- Tier List Builder & PNG Export -------------------- */
 
@@ -17,11 +26,21 @@ function getTierListKey() {
 
 function getDefaultTierTitle() {
   const yLbl = state.tierYear === "all" ? "Tüm Zamanlar" : `${state.tierYear} Yılı`;
-  const cLbl = state.tierCategory === "all" ? "Genel" : CATEGORIES[state.tierCategory].label;
+  const cLbl = state.tierCategory === "all"
+    ? "Genel"
+    : (state.tierCategory === "drama" ? DRAMA_CAT_META.label : CATEGORIES[state.tierCategory].label);
   return `${yLbl} — ${cLbl} Tier List`;
 }
 
 function getTierEligibleEntries() {
+  if (state.tierCategory === "drama") {
+    return (state.dramas || []).map(dramaToVirtualItem).filter((e) => {
+      if (state.tierYear !== "all" && entryYear(e) !== state.tierYear) return false;
+      if (state.tierScope === "completed" && e.status !== "completed") return false;
+      if (state.tierScope === "active_completed" && !["completed", "in_progress"].includes(e.status)) return false;
+      return true;
+    });
+  }
   return state.entries.filter((e) => {
     if (state.tierYear !== "all" && entryYear(e) !== state.tierYear) return false;
     if (state.tierCategory !== "all" && e.category !== state.tierCategory) return false;
@@ -69,25 +88,29 @@ function scheduleTierSave() {
 }
 
 function renderTierCardHtml(entry) {
+  const scoreHtml = entry.is_drama
+    ? `<span class="tier-card-score">${"🔥".repeat(Math.max(1, Math.min(5, entry.severity || 3)))}</span>`
+    : (entry.rating > 0 ? `<span class="tier-card-score">★${formatNumber(entry.rating)}</span>` : "");
   return `
-    <div class="tier-card" draggable="true" data-entry-id="${entry.id}" title="${esc(entry.title)}${entry.rating > 0 ? ` (★ ${formatNumber(entry.rating)})` : ""}">
+    <div class="tier-card" draggable="true" data-entry-id="${esc(String(entry.id))}" title="${esc(entry.title)}${entry.is_drama ? ` (${entry.severity}/5 Kaos)` : (entry.rating > 0 ? ` (★ ${formatNumber(entry.rating)})` : "")}">
       ${renderPosterHtml(entry, true)}
-      ${entry.rating > 0 ? `<span class="tier-card-score">★${formatNumber(entry.rating)}</span>` : ""}
+      ${scoreHtml}
       <div class="tier-card-caption">${esc(entry.title)}</div>
     </div>`;
 }
 
 function renderTierBoard() {
   const eligible = getTierEligibleEntries();
-  const eligibleMap = new Map(eligible.map((e) => [e.id, e]));
+  const eligibleMap = new Map(eligible.map((e) => [String(e.id), e]));
   const placedSet = new Set();
 
   // Clean placements so only valid eligible ids remain rendered
   const boardEl = $("#tierBoard");
   boardEl.innerHTML = state.tiers.map((tier, idx) => {
     const ids = (state.placements[tier.id] || []).filter((id) => {
-      if (!eligibleMap.has(id) || placedSet.has(id)) return false;
-      placedSet.add(id);
+      const k = String(id);
+      if (!eligibleMap.has(k) || placedSet.has(k)) return false;
+      placedSet.add(k);
       return true;
     });
     state.placements[tier.id] = ids;
@@ -104,13 +127,13 @@ function renderTierBoard() {
           </div>
         </div>
         <div class="tier-items-zone dropzone" data-tier="${esc(tier.id)}">
-          ${ids.map((id) => renderTierCardHtml(eligibleMap.get(id))).join("")}
+          ${ids.map((id) => renderTierCardHtml(eligibleMap.get(String(id)))).join("")}
         </div>
       </div>`;
   }).join("");
 
   // Unplaced pool
-  const unplaced = eligible.filter((e) => !placedSet.has(e.id));
+  const unplaced = eligible.filter((e) => !placedSet.has(String(e.id)));
   $("#tierPoolCount").textContent = unplaced.length;
   const poolEl = $("#tierPool");
   if (!eligible.length) {
@@ -125,19 +148,21 @@ function renderTierBoard() {
 }
 
 function moveEntryToTier(entryId, targetTierId, beforeEntryId = null) {
-  entryId = Number(entryId);
+  const cleanId = parseTierItemId(entryId);
+  if (cleanId === null) return;
+  const cleanBefore = beforeEntryId !== null ? parseTierItemId(beforeEntryId) : null;
   // Remove from all tiers first
   for (const t of state.tiers) {
-    state.placements[t.id] = (state.placements[t.id] || []).filter((id) => id !== entryId);
+    state.placements[t.id] = (state.placements[t.id] || []).filter((id) => String(id) !== String(cleanId));
   }
   if (targetTierId !== "__pool__") {
     const arr = state.placements[targetTierId] || [];
-    if (beforeEntryId !== null) {
-      const idx = arr.indexOf(Number(beforeEntryId));
-      if (idx >= 0) arr.splice(idx, 0, entryId);
-      else arr.push(entryId);
+    if (cleanBefore !== null) {
+      const idx = arr.findIndex((id) => String(id) === String(cleanBefore));
+      if (idx >= 0) arr.splice(idx, 0, cleanId);
+      else arr.push(cleanId);
     } else {
-      arr.push(entryId);
+      arr.push(cleanId);
     }
     state.placements[targetTierId] = arr;
   }
@@ -197,7 +222,7 @@ function bindTierBoardEvents() {
   // Drag & Drop for cards
   $$(".tier-card").forEach((card) => {
     card.addEventListener("dragstart", (ev) => {
-      state.dragEntryId = Number(card.dataset.entryId);
+      state.dragEntryId = parseTierItemId(card.dataset.entryId);
       card.classList.add("dragging");
       ev.dataTransfer.effectAllowed = "move";
       ev.dataTransfer.setData("text/plain", String(state.dragEntryId));
@@ -219,18 +244,18 @@ function bindTierBoardEvents() {
     card.addEventListener("drop", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const dragged = Number(ev.dataTransfer.getData("text/plain") || state.dragEntryId);
-      const targetId = Number(card.dataset.entryId);
+      const dragged = parseTierItemId(ev.dataTransfer.getData("text/plain") || state.dragEntryId);
+      const targetId = parseTierItemId(card.dataset.entryId);
       const zone = card.closest(".dropzone");
-      if (!dragged || !zone || dragged === targetId) return;
+      if (dragged === null || !zone || String(dragged) === String(targetId)) return;
       moveEntryToTier(dragged, zone.dataset.tier, targetId);
     });
 
     // Click for Quick Tier Assign popover
     card.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const entryId = Number(card.dataset.entryId);
-      showQuickTierPopover(entryId, ev.clientX, ev.clientY);
+      const entryId = parseTierItemId(card.dataset.entryId);
+      if (entryId !== null) showQuickTierPopover(entryId, ev.clientX, ev.clientY);
     });
   });
 
@@ -246,15 +271,16 @@ function bindTierBoardEvents() {
     zone.addEventListener("drop", (ev) => {
       ev.preventDefault();
       zone.classList.remove("drag-over");
-      const dragged = Number(ev.dataTransfer.getData("text/plain") || state.dragEntryId);
-      if (!dragged) return;
+      const dragged = parseTierItemId(ev.dataTransfer.getData("text/plain") || state.dragEntryId);
+      if (dragged === null) return;
       moveEntryToTier(dragged, zone.dataset.tier);
     });
   });
 }
 
 function showQuickTierPopover(entryId, x, y) {
-  const entry = state.entries.find((e) => e.id === entryId);
+  const eligible = getTierEligibleEntries();
+  const entry = eligible.find((e) => String(e.id) === String(entryId));
   if (!entry) return;
   const pop = $("#quickTierPopover");
   $("#qtpTitle").textContent = entry.title;
@@ -262,7 +288,7 @@ function showQuickTierPopover(entryId, x, y) {
     `<button type="button" class="qtp-btn" style="background:${esc(t.color)}" data-assign-tier="${esc(t.id)}">${esc(t.label)}</button>`
   ).join("") +
     `<button type="button" class="qtp-btn pool-btn" data-assign-tier="__pool__">Havuz</button>` +
-    `<button type="button" class="qtp-btn pool-btn" data-edit-entry="${entryId}">✏️</button>`;
+    `<button type="button" class="qtp-btn pool-btn" data-edit-entry="${esc(String(entryId))}">✏️</button>`;
 
   pop.style.display = "block";
   const pw = pop.offsetWidth || 240;
@@ -280,7 +306,8 @@ function showQuickTierPopover(entryId, x, y) {
   });
   pop.querySelector("[data-edit-entry]")?.addEventListener("click", () => {
     hideQuickTierPopover();
-    actions.openEntryModal(entry);
+    if (entry.is_drama) actions.openDramaDetail?.(entry.drama_id);
+    else actions.openEntryModal(entry);
   });
 }
 
@@ -351,7 +378,7 @@ async function exportTierListToPng() {
 
   try {
     const eligible = getTierEligibleEntries();
-    const eligibleMap = new Map(eligible.map((e) => [e.id, e]));
+    const eligibleMap = new Map(eligible.map((e) => [String(e.id), e]));
 
     const W = 1280;
     const PAD = 32;
@@ -374,7 +401,7 @@ async function exportTierListToPng() {
 
     for (const tier of state.tiers) {
       const entries = (state.placements[tier.id] || [])
-        .map((id) => eligibleMap.get(id))
+        .map((id) => eligibleMap.get(String(id)))
         .filter(Boolean);
       totalPlaced += entries.length;
       const lines = Math.max(1, Math.ceil(entries.length / perRow));
@@ -382,8 +409,8 @@ async function exportTierListToPng() {
       rowLayouts.push({ tier, entries, rowH });
 
       for (const e of entries) {
-        if (e.cover_url && !imgCache.has(e.id)) {
-          imgCache.set(e.id, await loadImageForCanvas(resolveCoverSrc(e.cover_url)));
+        if (e.cover_url && !imgCache.has(String(e.id))) {
+          imgCache.set(String(e.id), await loadImageForCanvas(resolveCoverSrc(e.cover_url)));
         }
       }
     }
@@ -450,7 +477,7 @@ async function exportTierListToPng() {
         drawRoundedRect(ctx, cx, cy, CARD_W, CARD_H, 8);
         ctx.clip();
 
-        const img = imgCache.get(entry.id);
+        const img = imgCache.get(String(entry.id));
         if (img) {
           // Cover-fit crop
           const ir = img.width / img.height;
@@ -465,7 +492,7 @@ async function exportTierListToPng() {
           }
           ctx.drawImage(img, sx, sy, sw, sh, cx, cy, CARD_W, CARD_H);
         } else {
-          const cat = CATEGORIES[entry.category] || CATEGORIES.game;
+          const cat = entry.category === "drama" ? DRAMA_CAT_META : (CATEGORIES[entry.category] || CATEGORIES.game);
           const g = ctx.createLinearGradient(cx, cy, cx + CARD_W, cy + CARD_H);
           g.addColorStop(0, cat.grad[0]);
           g.addColorStop(1, cat.grad[1]);

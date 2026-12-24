@@ -14,6 +14,14 @@ const CATEGORIES = {
   youtube: { label: "YouTube",  singular: "YouTube", icon: "▶️", color: "#ef4444", grad: ["#dc2626", "#450a0a"], unit: "dk",    activeVerb: "İzliyorum", metaLabel: "Kanal",            metaPlaceholder: "Kanal adı..." },
 };
 
+const DRAMA_CAT_META = {
+  label: "Drama & Skandal",
+  singular: "Drama",
+  icon: "🔥",
+  color: "#f97316",
+  grad: ["#ea580c", "#7f1d1d"],
+};
+
 const CLASSIC_CATEGORIES = ["game", "movie", "series", "anime", "manga", "book"];
 
 const STATUS_META = {
@@ -83,6 +91,13 @@ const AWARD_TEMPLATES = {
     { icon: "🔥", title: "Başından Kalkamadığım Yapım" },
     { icon: "💎", title: "Beklediğimden Çok Daha İyi Çıkan" },
     { icon: "💔", title: "Yılın Hayal Kırıklığı" },
+  ],
+  drama_year: [
+    { icon: "🔥", title: "Yılın En Büyük Draması" },
+    { icon: "🎙️", title: "Yılın En Kötü Özür Videosu" },
+    { icon: "🤯", title: "En Büyük İfşa / Plot Twist" },
+    { icon: "🍿", title: "En Uzun Süren Kaos" },
+    { icon: "⚖️", title: "En Tatmin Edici Sonuç" },
   ],
 };
 
@@ -160,6 +175,19 @@ const state = {
   gifFavOnly: false,
   gifPerfMode: localStorage.getItem("medya_gif_perf") === "1",
   editingGifId: null,
+
+  // Drama & Scandal Tracker state
+  dramas: [],
+  dramaSearch: "",
+  dramaPlatform: "all",
+  dramaStatus: "all",
+  dramaSort: "updated_desc",
+  dramaFavOnly: false,
+  activeDramaId: null,
+  activeDramaDetail: null,
+  dramaStageFilter: "all",
+  editingDramaId: null,
+  editingDramaEventId: null,
 };
 
 
@@ -250,7 +278,7 @@ function hashTitle(str) {
 }
 
 function posterGradient(entry) {
-  const cat = CATEGORIES[entry.category] || CATEGORIES.game;
+  const cat = entry.category === "drama" ? DRAMA_CAT_META : (CATEGORIES[entry.category] || CATEGORIES.game);
   const angle = 125 + (hashTitle(entry.title) % 55);
   return `linear-gradient(${angle}deg, ${cat.grad[0]}, ${cat.grad[1]})`;
 }
@@ -356,7 +384,7 @@ function healEntryCoverInDom(entryId, rawCoverUrl, loadedSrc = "") {
 }
 
 function renderPosterHtml(entry, compact = false, eager = false) {
-  const cat = CATEGORIES[entry.category] || CATEGORIES.game;
+  const cat = entry.category === "drama" ? DRAMA_CAT_META : (CATEGORIES[entry.category] || CATEGORIES.game);
   if (entry.cover_url) {
     const loadAttr = eager ? "eager" : "lazy";
     return `<img src="${esc(resolveCoverSrc(entry.cover_url))}" data-raw-cover="${esc(entry.cover_url)}" alt="${esc(entry.title)}" loading="${loadAttr}" decoding="async" referrerpolicy="no-referrer" onload="window.__medyaPosterLoad&&window.__medyaPosterLoad(this)" onerror="window.__medyaPosterErr&&window.__medyaPosterErr(this)" />
@@ -508,6 +536,7 @@ function appendReleaseDateNote(textareaEl, item) {
 
 export {
   CATEGORIES,
+  DRAMA_CAT_META,
   CLASSIC_CATEGORIES,
   STATUS_META,
   PRIORITY_META,

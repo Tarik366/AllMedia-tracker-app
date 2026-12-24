@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .. import config, db
+from . import dramas as dramas_svc
 
 
 def _compute_streaks(active_dates_iso: set[str], year: int) -> tuple[int, int]:
@@ -46,6 +47,7 @@ def get_calendar_overview(year: int) -> dict[str, Any]:
 
     activity_by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
     scheduled_by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    drama_by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
     upcoming_list: list[dict[str, Any]] = []
 
     with db.DB_LOCK:
@@ -65,6 +67,17 @@ def get_calendar_overview(year: int) -> dict[str, Any]:
                 db.calendar_event_row_to_dict(r)
                 for r in conn.execute("SELECT * FROM calendar_events ORDER BY event_date ASC, id ASC").fetchall()
             ]
+            drama_ev_rows = conn.execute(
+                """
+                SELECT ev.id, ev.drama_id, ev.stage, ev.title AS ev_title, ev.event_date, ev.description,
+                       d.title AS drama_title, d.status AS drama_status, d.severity AS drama_severity,
+                       d.cover_url AS drama_cover, d.platform AS drama_platform
+                FROM drama_events ev
+                JOIN dramas d ON d.id = ev.drama_id
+                WHERE ev.event_date != ''
+                ORDER BY ev.event_date ASC, ev.id ASC
+                """
+            ).fetchall()
         finally:
             conn.close()
 
@@ -182,6 +195,31 @@ def get_calendar_overview(year: int) -> dict[str, Any]:
         if dt >= today_iso:
             upcoming_list.append(sched_item)
 
+    # 4. Drama & Scandal Timeline Events (distinct crimson indicator on calendar)
+    for dr in drama_ev_rows:
+        dt = str(dr["event_date"] or "")
+        if not dt or not dt.startswith(y_prefix):
+            continue
+        st_meta = dramas_svc.STAGE_MAP.get(dr["stage"], dramas_svc.STAGE_MAP["side_dev"])
+        drama_by_day[dt].append(
+            {
+                "event_id": int(dr["id"]),
+                "drama_id": int(dr["drama_id"]),
+                "drama_title": dr["drama_title"],
+                "drama_status": dr["drama_status"] or "ongoing",
+                "drama_severity": int(dr["drama_severity"] or 3),
+                "drama_cover": dr["drama_cover"] or "",
+                "drama_platform": dr["drama_platform"] or "youtube",
+                "stage": dr["stage"],
+                "stage_label": st_meta["label"],
+                "stage_icon": st_meta["icon"],
+                "stage_color": st_meta["color"],
+                "title": dr["ev_title"],
+                "description": (dr["description"] or "")[:200],
+                "event_date": dt,
+            }
+        )
+
     # Build day summaries & stats
     day_counts = {d: len(evts) for d, evts in activity_by_day.items()}
     total_activities = sum(day_counts.values())
@@ -206,6 +244,7 @@ def get_calendar_overview(year: int) -> dict[str, Any]:
         "today": today_iso,
         "activity_days": dict(activity_by_day),
         "scheduled_days": dict(scheduled_by_day),
+        "drama_days": dict(drama_by_day),
         "upcoming": upcoming_list[:40],
         "stats": {
             "total_activities": total_activities,
@@ -213,6 +252,7 @@ def get_calendar_overview(year: int) -> dict[str, Any]:
             "max_day": max_day,
             "current_streak": current_streak,
             "longest_streak": longest_streak,
+            "drama_events_count": sum(len(v) for v in drama_by_day.values()),
         },
     }
 
