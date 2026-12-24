@@ -1,0 +1,181 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: Frutiger Aero 2007 (Kristal Cam)
+   Gökyüzü-zümrüt aurora, yarı saydam kristal Aero camları,
+   çift katmanlı parlak jel düğmeler ve Vista zümrüt barlar.
+   ============================================================ */
+
+body.pl-theme-frutiger-aero-2007 {
+  background-color: #d7f3ff !important;
+  background-image:
+    radial-gradient(circle 420px at 14% 12%, rgba(255, 255, 255, 0.78), transparent 68%),
+    radial-gradient(circle 520px at 86% 10%, rgba(56, 189, 248, 0.42), transparent 65%),
+    radial-gradient(circle 560px at 78% 88%, rgba(74, 222, 128, 0.42), transparent 68%),
+    radial-gradient(circle 340px at 26% 78%, rgba(34, 211, 238, 0.28), transparent 65%),
+    linear-gradient(150deg, #b8ebff 0%, #e4f9ff 48%, #ccf7de 100%) !important;
+  background-attachment: fixed !important;
+  color: #0b2545 !important;
+}
+
+body.pl-theme-frutiger-aero-2007 ::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+body.pl-theme-frutiger-aero-2007 ::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.45);
+  border-left: 1px solid rgba(2, 132, 199, 0.2);
+}
+body.pl-theme-frutiger-aero-2007 ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #7dd3fc 0%, #0ea5e9 50%, #0284c7 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 99px;
+}
+
+/* ---------- Translucent Aero Glass Sidebar ---------- */
+body.pl-theme-frutiger-aero-2007 .sidebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.76) 0%, rgba(224, 247, 255, 0.74) 100%) !important;
+  backdrop-filter: blur(18px) saturate(1.4) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 4px 0 24px rgba(2, 132, 199, 0.14), inset -1px 0 0 rgba(2, 132, 199, 0.18);
+}
+
+body.pl-theme-frutiger-aero-2007 .brand-title,
+body.pl-theme-frutiger-aero-2007 .page-title {
+  color: #073b66 !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
+  font-weight: 800 !important;
+}
+
+/* Iconic 2007 Split-Gloss Aqua Gel Button */
+body.pl-theme-frutiger-aero-2007 .btn-add-main,
+body.pl-theme-frutiger-aero-2007 .btn-primary {
+  background: linear-gradient(180deg, #9be7ff 0%, #38bdf8 48%, #0284c7 51%, #0ea5e9 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid #0369a1 !important;
+  border-radius: 99px !important;
+  text-shadow: 0 1px 2px rgba(7, 59, 102, 0.55) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 5px 16px rgba(2, 132, 199, 0.32) !important;
+}
+body.pl-theme-frutiger-aero-2007 .btn-add-main:hover,
+body.pl-theme-frutiger-aero-2007 .btn-primary:hover {
+  background: linear-gradient(180deg, #bbf7d0 0%, #4ade80 48%, #16a34a 51%, #22c55e 100%) !important;
+  border-color: #15803d !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 6px 18px rgba(22, 163, 74, 0.35) !important;
+}
+
+body.pl-theme-frutiger-aero-2007 .nav-item {
+  color: #164063 !important;
+  border-radius: 10px !important;
+}
+body.pl-theme-frutiger-aero-2007 .nav-item:hover {
+  background: rgba(255, 255, 255, 0.72) !important;
+  border-color: rgba(14, 165, 233, 0.35) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+body.pl-theme-frutiger-aero-2007 .nav-item.active {
+  background: linear-gradient(180deg, rgba(186, 230, 253, 0.92) 0%, rgba(125, 211, 252, 0.78) 50%, rgba(56, 189, 248, 0.65) 100%) !important;
+  border: 1px solid rgba(2, 132, 199, 0.55) !important;
+  color: #062f52 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 3px 10px rgba(2, 132, 199, 0.2) !important;
+}
+
+/* ---------- Glossy Crystal Glass Panels & Cards ---------- */
+body.pl-theme-frutiger-aero-2007 .panel,
+body.pl-theme-frutiger-aero-2007 .kpi-card,
+body.pl-theme-frutiger-aero-2007 .pref-card,
+body.pl-theme-frutiger-aero-2007 .pl-card,
+body.pl-theme-frutiger-aero-2007 .drama-card,
+body.pl-theme-frutiger-aero-2007 .award-card,
+body.pl-theme-frutiger-aero-2007 .yt-card,
+body.pl-theme-frutiger-aero-2007 .gif-card,
+body.pl-theme-frutiger-aero-2007 .empty-state {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(235, 249, 255, 0.74) 100%) !important;
+  backdrop-filter: blur(14px) saturate(1.3) !important;
+  border: 1px solid rgba(255, 255, 255, 0.92) !important;
+  outline: 1px solid rgba(2, 132, 199, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 10px 28px rgba(2, 132, 199, 0.14) !important;
+  color: #0b2545 !important;
+}
+
+body.pl-theme-frutiger-aero-2007 .panel-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(186, 230, 253, 0.55) 49%, rgba(125, 211, 252, 0.42) 51%, rgba(224, 242, 254, 0.65) 100%) !important;
+  border-bottom: 1px solid rgba(2, 132, 199, 0.24) !important;
+  margin: -18px -20px 14px -20px;
+  padding: 11px 18px !important;
+  border-radius: 17px 17px 0 0;
+}
+
+body.pl-theme-frutiger-aero-2007 .kpi-value {
+  color: #0369a1 !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+body.pl-theme-frutiger-aero-2007 .media-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(232, 248, 255, 0.8) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  outline: 1px solid rgba(2, 132, 199, 0.24);
+  box-shadow: 0 8px 22px rgba(2, 132, 199, 0.14) !important;
+}
+body.pl-theme-frutiger-aero-2007 .media-card:hover {
+  outline-color: #0284c7 !important;
+  box-shadow: 0 14px 32px rgba(2, 132, 199, 0.26), 0 0 18px rgba(74, 222, 128, 0.22) !important;
+}
+
+/* ---------- Glossy Emerald Vista Progress Bars ---------- */
+body.pl-theme-frutiger-aero-2007 .prog-bar-wrap,
+body.pl-theme-frutiger-aero-2007 .hltb-bar-track {
+  height: 11px !important;
+  background: linear-gradient(180deg, #cbd5e1 0%, #f1f5f9 55%, #ffffff 100%) !important;
+  border: 1px solid rgba(2, 132, 199, 0.35) !important;
+  border-radius: 99px !important;
+}
+body.pl-theme-frutiger-aero-2007 .prog-bar-fill,
+body.pl-theme-frutiger-aero-2007 .hltb-bar-fill {
+  background: linear-gradient(180deg, #bbf7d0 0%, #4ade80 46%, #16a34a 52%, #22c55e 100%) !important;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.45);
+}
+
+/* ---------- Glass Buttons, Chips & Inputs ---------- */
+body.pl-theme-frutiger-aero-2007 .btn-secondary,
+body.pl-theme-frutiger-aero-2007 .chip,
+body.pl-theme-frutiger-aero-2007 .pill,
+body.pl-theme-frutiger-aero-2007 .pref-choice-btn {
+  background: linear-gradient(180deg, #ffffff 0%, #edf8ff 49%, #d8f0ff 51%, #eef9ff 100%) !important;
+  border: 1px solid rgba(2, 132, 199, 0.38) !important;
+  color: #0b2545 !important;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(2, 132, 199, 0.12) !important;
+}
+body.pl-theme-frutiger-aero-2007 .chip.active,
+body.pl-theme-frutiger-aero-2007 .pill.active,
+body.pl-theme-frutiger-aero-2007 .pref-choice-btn.active,
+body.pl-theme-frutiger-aero-2007 .settings-nav-btn.active {
+  background: linear-gradient(180deg, #9be7ff 0%, #38bdf8 48%, #0284c7 51%, #0ea5e9 100%) !important;
+  border-color: #0369a1 !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 1px rgba(7, 59, 102, 0.45) !important;
+}
+
+body.pl-theme-frutiger-aero-2007 .modal-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(235, 249, 255, 0.9) 100%) !important;
+  backdrop-filter: blur(20px) !important;
+  border: 1.5px solid #ffffff !important;
+  outline: 1px solid rgba(2, 132, 199, 0.42);
+  box-shadow: 0 24px 60px rgba(2, 132, 199, 0.28) !important;
+}
+body.pl-theme-frutiger-aero-2007 .modal-header,
+body.pl-theme-frutiger-aero-2007 .ep-modal-header {
+  background: linear-gradient(180deg, #e0f5ff 0%, #bae6fd 49%, #7dd3fc 51%, #bae6fd 100%) !important;
+  border-bottom: 1px solid rgba(2, 132, 199, 0.35) !important;
+  color: #073b66 !important;
+}
+body.pl-theme-frutiger-aero-2007 .toast {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(224, 247, 255, 0.95)) !important;
+  border: 1px solid rgba(2, 132, 199, 0.45) !important;
+  color: #0b2545 !important;
+  box-shadow: 0 10px 26px rgba(2, 132, 199, 0.22) !important;
+}

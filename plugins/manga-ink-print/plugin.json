@@ -1,0 +1,75 @@
+{
+  "id": "manga-ink-print",
+  "name": "Manga Mürekkep & Baskı (Halftone)",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "✒️",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "Japon tankōbon manga sayfası estetiği: sıcak kâğıt dokusu, çini mürekkebi çerçeveler, Ben-Day halftone nokta tramları, kırmızı aksiyon şeritleri, taramalı hız çizgisi barları ve mürekkep ucu imleci.",
+  "preview_colors": ["#FAF7F0", "#111111", "#E11D48", "#EFE8D8", "#44403C"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#f4efe4",
+      "--bg-elevated": "#faf7f0",
+      "--bg-card": "#fffdf8",
+      "--bg-card-hover": "#f5efe1",
+      "--bg-input": "#ffffff",
+      "--border": "#111111",
+      "--border-strong": "#111111",
+      "--text-main": "#111111",
+      "--text-muted": "#3f3f46",
+      "--text-dim": "#71717a",
+      "--text-on-accent": "#ffffff",
+      "--surface-panel": "#faf7f0",
+      "--surface-card": "#fffdf8",
+      "--surface-sub": "#efe9dc",
+      "--surface-sidebar": "#faf7f0",
+      "--accent": "#e11d48",
+      "--accent-2": "#111111",
+      "--accent-glow": "rgba(225, 29, 72, 0.25)",
+      "--success": "#15803d",
+      "--warning": "#b45309",
+      "--danger": "#e11d48",
+      "--info": "#111111",
+      "--pill-info": "#111111",
+      "--pill-cyan": "#0f172a",
+      "--pill-success": "#14532d",
+      "--pill-warning": "#78350f",
+      "--pill-amber": "#92400e",
+      "--pill-danger": "#9f1239",
+      "--pill-purple": "#3b0764",
+      "--pill-pink": "#9d174d",
+      "--pill-orange": "#9a3412",
+      "--radius-sm": "2px",
+      "--radius-md": "2px",
+      "--radius-lg": "3px",
+      "--shadow-lg": "6px 6px 0 #111111"
+    },
+    "font_family": "'Segoe UI', 'Noto Sans', 'Helvetica Neue', sans-serif"
+  },
+  "categories": {
+    "game": { "icon": "⚔️", "color": "#111111" },
+    "movie": { "icon": "🎞️", "color": "#e11d48" },
+    "series": { "icon": "📺", "color": "#27272a" },
+    "anime": { "icon": "⚡", "color": "#e11d48" },
+    "manga": { "icon": "✒️", "color": "#111111" },
+    "book": { "icon": "📖", "color": "#3f3f46" }
+  },
+  "presets": {
+    "award_templates": {
+      "manga_panel_awards": {
+        "label": "Manga & Çizgi Roman Panel Ödülleri",
+        "items": [
+          { "icon": "✒️", "title": "Yılın En Etkileyici Çizimi / Çift Sayfası" },
+          { "icon": "💥", "title": "En Epik Dövüş / Aksiyon Sahnesi" },
+          { "icon": "🩸", "title": "En Karanlık & Çarpıcı Hikaye Arkı" },
+          { "icon": "💬", "title": "En Unutulmaz Replik / Monolog" },
+          { "icon": "🏆", "title": "Yılın Mangaka / Anlatıcı Başarısı" }
+        ]
+      }
+    }
+  }
+}

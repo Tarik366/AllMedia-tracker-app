@@ -20,3 +20,11 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Android derleme ve otomatik senkronize edilen dosyalar
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/python/
+android/app/src/main/assets/

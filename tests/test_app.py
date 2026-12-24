@@ -3191,7 +3191,15 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         st, _, raw = self.req("GET", "/api/plugins")
         self.assertEqual(st, 200)
         plist = {p["id"]: p for p in json.loads(raw)["plugins"]}
-        showcase_ids = ["pastel-90s-os", "win95-classic", "crt-p31-green", "amber-mainframe"]
+        showcase_ids = [
+            "pastel-90s-os",
+            "win95-classic",
+            "crt-p31-green",
+            "amber-mainframe",
+            "manga-ink-print",
+            "dark-academia-library",
+            "frutiger-aero-2007",
+        ]
         for sid in showcase_ids:
             self.assertIn(sid, plist)
             self.assertEqual(plist[sid]["type"], "cosmetic")
@@ -3230,6 +3238,19 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.assertEqual(st_svg2, 200)
         self.assertIn("svg", ct_svg2)
         self.assertIn(b"#ffb000", svg2)
+
+        st_svg3, ct_svg3, svg3 = self.req("GET", "/api/plugins/manga-ink-print/assets/assets/cursor-nib.svg")
+        self.assertEqual(st_svg3, 200)
+        self.assertIn("svg", ct_svg3)
+        self.assertIn(b"#e11d48", svg3)
+
+        # Verify Frutiger Aero & Dark Academia external styles serve cleanly
+        st_aero, _, aero_css = self.req("GET", "/api/plugins/frutiger-aero-2007/assets/style.css")
+        self.assertEqual(st_aero, 200)
+        self.assertIn(b"pl-theme-frutiger-aero-2007", aero_css)
+        st_da, _, da_css = self.req("GET", "/api/plugins/dark-academia-library/assets/style.css")
+        self.assertEqual(st_da, 200)
+        self.assertIn(b"pl-theme-dark-academia-library", da_css)
 
         # 5. Portable single-file JSON export embeds external style.css automatically
         st_exp, _, exp_raw = self.req("GET", "/api/plugins/win95-classic/export")
@@ -3346,6 +3367,95 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             self.assertGreaterEqual(len(hits), 1)
             self.assertEqual(hits[0]["title"], "Lord of the Mysteries")
             self.assertEqual(hits[0]["progress_unit"], "bölüm")
+
+    def test_34_android_embedded_server_and_project_contract(self) -> None:
+        import os
+        from backend import android_entry, router
+
+        repo_root = Path(__file__).resolve().parent.parent
+        # 1. resolve_runtime_paths honors Android / MEDYA_DATA_DIR / MEDYA_BUNDLE_DIR cleanly
+        tmp_data = Path(tempfile.mkdtemp(prefix="medya_android_test_"))
+        orig_env = {k: os.environ.get(k) for k in ("MEDYA_DATA_DIR", "MEDYA_BUNDLE_DIR", "MEDYA_ANDROID")}
+        orig_data_dir = config.DATA_DIR
+        orig_bundle_dir = config.BUNDLE_DIR
+        orig_server_ref = router.SERVER_REF.get("server")
+        try:
+            rp = config.resolve_runtime_paths(
+                env={
+                    "MEDYA_DATA_DIR": str(tmp_data),
+                    "MEDYA_BUNDLE_DIR": str(repo_root),
+                    "MEDYA_ANDROID": "1",
+                }
+            )
+            self.assertTrue(rp["is_android"])
+            self.assertEqual(rp["data_dir"], tmp_data.resolve())
+            self.assertEqual(rp["bundle_dir"], repo_root.resolve())
+
+            # 2. Boot embedded Android server live on ephemeral local port & verify endpoints
+            port = android_entry.start_android_server(str(tmp_data), str(repo_root), preferred_port=0)
+            self.assertGreater(port, 0)
+            self.assertEqual(android_entry.get_server_port(), port)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=4) as r:
+                h = json.loads(r.read())
+                self.assertTrue(h["ok"])
+                self.assertTrue(h["android"])
+                self.assertIn(str(tmp_data.resolve()).lower(), str(h["db"]).lower())
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.json", timeout=4) as r:
+                mf = json.loads(r.read())
+                self.assertEqual(mf["display"], "standalone")
+
+            ext_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/open-external",
+                data=json.dumps({"url": "https://www.novelupdates.com/"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(ext_req, timeout=4) as r:
+                ext_body = json.loads(r.read())
+                self.assertTrue(ext_body["ok"])
+                self.assertTrue(ext_body.get("android_delegate"))
+
+            self.assertTrue(android_entry.stop_android_server())
+            self.assertEqual(android_entry.get_server_port(), 0)
+        finally:
+            android_entry.stop_android_server()
+            for k, v in orig_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            config.apply_runtime_paths(orig_data_dir, orig_bundle_dir, is_android=False)
+            os.environ.pop("MEDYA_DATA_DIR", None)
+            os.environ.pop("MEDYA_BUNDLE_DIR", None)
+            os.environ.pop("MEDYA_ANDROID", None)
+            router.SERVER_REF["server"] = orig_server_ref
+            shutil.rmtree(tmp_data, ignore_errors=True)
+
+        # 3. Verify Chaquopy Android project & GitHub Actions APK workflow contract
+        required_files = [
+            "android/settings.gradle.kts",
+            "android/build.gradle.kts",
+            "android/gradle.properties",
+            "android/app/build.gradle.kts",
+            "android/app/src/main/AndroidManifest.xml",
+            "android/app/src/main/res/xml/network_security_config.xml",
+            "android/app/src/main/java/com/medyagunlugu/app/MainActivity.kt",
+            "android/README.md",
+            ".github/workflows/build-android.yml",
+            "static/manifest.json",
+        ]
+        for rel in required_files:
+            self.assertTrue((repo_root / rel).is_file(), f"Missing Android port file: {rel}")
+
+        gradle_txt = (repo_root / "android/app/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn("com.chaquo.python", gradle_txt)
+        self.assertIn("syncMedyaSources", gradle_txt)
+        kt_txt = (repo_root / "android/app/src/main/java/com/medyagunlugu/app/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("backend.android_entry", kt_txt)
+        self.assertIn("__medyaHandleBackPress", kt_txt)
+        self.assertIn("__medyaHandleAndroidShare", kt_txt)
 
 
 if __name__ == "__main__":

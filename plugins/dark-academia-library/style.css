@@ -1,0 +1,196 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: Karanlık Kütüphane & Altın Varak
+   Maun çalışma odası, çift hatlı altın varak çerçeveler,
+   parşömen serif tipografi ve mum ışığı vinyeti.
+   ============================================================ */
+
+body.pl-theme-dark-academia-library {
+  background-color: #120d0a !important;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 18% 0%, rgba(212, 175, 55, 0.11), transparent 62%),
+    radial-gradient(ellipse 50% 45% at 88% 12%, rgba(21, 128, 61, 0.12), transparent 60%),
+    radial-gradient(ellipse 90% 80% at 50% 100%, rgba(127, 29, 29, 0.1), transparent 65%) !important;
+  background-attachment: fixed !important;
+  color: #f3e8d2 !important;
+}
+
+body.pl-theme-dark-academia-library ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+body.pl-theme-dark-academia-library ::-webkit-scrollbar-track {
+  background: #140e0b;
+}
+body.pl-theme-dark-academia-library ::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.35);
+  border: 1px solid rgba(212, 175, 55, 0.6);
+  border-radius: 3px;
+}
+body.pl-theme-dark-academia-library ::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 175, 55, 0.6);
+}
+
+/* ---------- Mahogany & Brass Sidebar ---------- */
+body.pl-theme-dark-academia-library .sidebar {
+  background: linear-gradient(180deg, #1b130f 0%, #120d0a 100%) !important;
+  border-right: 1px solid rgba(212, 175, 55, 0.4) !important;
+  box-shadow: inset -3px 0 0 rgba(212, 175, 55, 0.08), 6px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+body.pl-theme-dark-academia-library .brand {
+  border-bottom: 1px double rgba(212, 175, 55, 0.42);
+  padding-bottom: 10px;
+}
+
+body.pl-theme-dark-academia-library .brand-title,
+body.pl-theme-dark-academia-library .page-title,
+body.pl-theme-dark-academia-library .kpi-value {
+  color: #f5d76e !important;
+  text-shadow: 0 1px 12px rgba(212, 175, 55, 0.25);
+  letter-spacing: 0.02em;
+}
+
+body.pl-theme-dark-academia-library .btn-add-main {
+  background: linear-gradient(135deg, #c9a227 0%, #9a7512 100%) !important;
+  color: #140f0c !important;
+  border: 1px solid #f5d76e !important;
+  font-weight: 700 !important;
+  box-shadow: 0 4px 16px rgba(212, 175, 55, 0.22), inset 0 1px 0 rgba(255, 250, 220, 0.45) !important;
+}
+body.pl-theme-dark-academia-library .btn-add-main:hover {
+  background: linear-gradient(135deg, #e0bd4b 0%, #b48a19 100%) !important;
+}
+
+body.pl-theme-dark-academia-library .nav-group-toggle {
+  color: #d4af37 !important;
+  letter-spacing: 0.14em;
+  opacity: 0.85;
+}
+
+body.pl-theme-dark-academia-library .nav-item {
+  color: #cbb89d !important;
+  border: 1px solid transparent !important;
+}
+body.pl-theme-dark-academia-library .nav-item:hover {
+  background: rgba(212, 175, 55, 0.09) !important;
+  border-color: rgba(212, 175, 55, 0.25) !important;
+  color: #f3e8d2 !important;
+}
+body.pl-theme-dark-academia-library .nav-item.active {
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.22), rgba(21, 128, 61, 0.14)) !important;
+  border: 1px solid rgba(212, 175, 55, 0.55) !important;
+  color: #f5d76e !important;
+}
+body.pl-theme-dark-academia-library .nav-item.active::before {
+  background: #d4af37 !important;
+  box-shadow: 0 0 10px rgba(212, 175, 55, 0.7) !important;
+}
+
+body.pl-theme-dark-academia-library .sidebar-footer {
+  border-top: 1px double rgba(212, 175, 55, 0.35) !important;
+}
+body.pl-theme-dark-academia-library .db-pill {
+  background: rgba(21, 128, 61, 0.15) !important;
+  border-color: rgba(212, 175, 55, 0.32) !important;
+  color: #cbb89d !important;
+}
+
+/* ---------- Bookplate Double-Rule Gold Panels & Cards ---------- */
+body.pl-theme-dark-academia-library .panel,
+body.pl-theme-dark-academia-library .kpi-card,
+body.pl-theme-dark-academia-library .pref-card,
+body.pl-theme-dark-academia-library .pl-card,
+body.pl-theme-dark-academia-library .drama-card,
+body.pl-theme-dark-academia-library .award-card,
+body.pl-theme-dark-academia-library .yt-card,
+body.pl-theme-dark-academia-library .gif-card,
+body.pl-theme-dark-academia-library .empty-state {
+  background: linear-gradient(160deg, rgba(35, 26, 20, 0.96), rgba(22, 16, 12, 0.96)) !important;
+  border: 1px solid rgba(212, 175, 55, 0.42) !important;
+  box-shadow:
+    inset 0 0 0 3px rgba(18, 13, 10, 0.9),
+    inset 0 0 0 4px rgba(212, 175, 55, 0.16),
+    0 12px 30px rgba(0, 0, 0, 0.45) !important;
+}
+
+body.pl-theme-dark-academia-library .panel-header {
+  border-bottom: 1px solid rgba(212, 175, 55, 0.32) !important;
+  padding-bottom: 10px;
+}
+body.pl-theme-dark-academia-library .panel-header h2::before,
+body.pl-theme-dark-academia-library .panel-header h3::before {
+  content: "✦ ";
+  color: #d4af37;
+  font-size: 0.85em;
+}
+body.pl-theme-dark-academia-library .panel-header h2,
+body.pl-theme-dark-academia-library .panel-header h3 {
+  color: #f5d76e !important;
+  letter-spacing: 0.03em;
+}
+
+/* ---------- Leather-Bound Media Cards ---------- */
+body.pl-theme-dark-academia-library .media-card {
+  background: linear-gradient(180deg, #241a14 0%, #19120e 100%) !important;
+  border: 1px solid rgba(212, 175, 55, 0.38) !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5) !important;
+}
+body.pl-theme-dark-academia-library .media-card:hover {
+  border-color: #d4af37 !important;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6), 0 0 18px rgba(212, 175, 55, 0.2) !important;
+}
+body.pl-theme-dark-academia-library .card-cover {
+  border-bottom: 2px solid rgba(212, 175, 55, 0.4) !important;
+}
+
+/* ---------- Gilded Brass Progress Bars ---------- */
+body.pl-theme-dark-academia-library .prog-bar-wrap,
+body.pl-theme-dark-academia-library .hltb-bar-track {
+  background: #120d0a !important;
+  border: 1px solid rgba(212, 175, 55, 0.45) !important;
+  height: 8px !important;
+}
+body.pl-theme-dark-academia-library .prog-bar-fill,
+body.pl-theme-dark-academia-library .hltb-bar-fill {
+  background: linear-gradient(90deg, #9a7512, #d4af37, #f5d76e) !important;
+}
+
+/* ---------- Brass Buttons & Parchment Inputs ---------- */
+body.pl-theme-dark-academia-library .btn-primary {
+  background: linear-gradient(135deg, #d4af37, #a47d15) !important;
+  color: #140f0c !important;
+  border: 1px solid #f5d76e !important;
+  font-weight: 700 !important;
+}
+body.pl-theme-dark-academia-library .btn-secondary,
+body.pl-theme-dark-academia-library .chip,
+body.pl-theme-dark-academia-library .pill,
+body.pl-theme-dark-academia-library .pref-choice-btn {
+  background: rgba(29, 21, 16, 0.92) !important;
+  border: 1px solid rgba(212, 175, 55, 0.35) !important;
+  color: #e6d6bc !important;
+}
+body.pl-theme-dark-academia-library .chip.active,
+body.pl-theme-dark-academia-library .pill.active,
+body.pl-theme-dark-academia-library .pref-choice-btn.active,
+body.pl-theme-dark-academia-library .settings-nav-btn.active {
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.28), rgba(21, 128, 61, 0.22)) !important;
+  border-color: #d4af37 !important;
+  color: #f5d76e !important;
+}
+
+body.pl-theme-dark-academia-library .modal-card {
+  background: #1b1410 !important;
+  border: 1.5px solid rgba(212, 175, 55, 0.6) !important;
+  box-shadow: inset 0 0 0 4px #120d0a, inset 0 0 0 5px rgba(212, 175, 55, 0.22), 0 24px 60px rgba(0, 0, 0, 0.72) !important;
+}
+body.pl-theme-dark-academia-library .modal-header,
+body.pl-theme-dark-academia-library .ep-modal-header {
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.14), rgba(127, 29, 29, 0.16)) !important;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.4) !important;
+}
+body.pl-theme-dark-academia-library .toast {
+  background: #211813 !important;
+  border: 1px solid #d4af37 !important;
+  color: #f5d76e !important;
+}

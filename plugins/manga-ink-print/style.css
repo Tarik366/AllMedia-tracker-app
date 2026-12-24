@@ -1,0 +1,325 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: Manga Mürekkep & Baskı (Halftone)
+   Tankōbon kâğıt dokusu, çini mürekkebi panel kenarları,
+   Ben-Day screentone noktaları ve kırmızı aksiyon vurgusu.
+   ============================================================ */
+
+body.pl-theme-manga-ink-print {
+  background-color: #f3ede0 !important;
+  background-image:
+    radial-gradient(rgba(17, 17, 17, 0.14) 1px, transparent 1px),
+    radial-gradient(rgba(17, 17, 17, 0.08) 1px, transparent 1px) !important;
+  background-size: 10px 10px, 20px 20px !important;
+  background-position: 0 0, 5px 5px !important;
+  background-attachment: fixed !important;
+  color: #111111 !important;
+  cursor: url("/api/plugins/manga-ink-print/assets/assets/cursor-nib.svg") 2 2, auto;
+}
+
+body.pl-theme-manga-ink-print ::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+body.pl-theme-manga-ink-print ::-webkit-scrollbar-track {
+  background: #ede6d6;
+  border-left: 2px solid #111111;
+}
+body.pl-theme-manga-ink-print ::-webkit-scrollbar-thumb {
+  background: #111111;
+  border: 2px solid #faf7f0;
+}
+body.pl-theme-manga-ink-print ::-webkit-scrollbar-thumb:hover {
+  background: #e11d48;
+}
+
+/* ---------- Sidebar (Manga Chapter Index Strip) ---------- */
+body.pl-theme-manga-ink-print .sidebar {
+  background: #faf7f0 !important;
+  border-right: 3px solid #111111 !important;
+  box-shadow: 4px 0 0 rgba(17, 17, 17, 0.12);
+}
+
+body.pl-theme-manga-ink-print .brand {
+  background: #111111;
+  color: #faf7f0;
+  margin: -14px -12px 4px -12px;
+  padding: 13px 14px;
+  border-bottom: 3px solid #e11d48;
+}
+body.pl-theme-manga-ink-print .brand-title {
+  color: #faf7f0 !important;
+  font-weight: 900 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+body.pl-theme-manga-ink-print .brand-sub {
+  color: #fda4af !important;
+  font-weight: 700;
+}
+
+body.pl-theme-manga-ink-print .sidebar-nav-wrap {
+  padding: 2px 6px 8px 2px;
+}
+
+body.pl-theme-manga-ink-print .btn-add-main {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+  border: 2.5px solid #111111 !important;
+  font-weight: 900 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  box-shadow: 4px 4px 0 #111111 !important;
+  transition: transform 0.08s ease, box-shadow 0.08s ease !important;
+}
+body.pl-theme-manga-ink-print .btn-add-main:hover {
+  background: #111111 !important;
+  color: #faf7f0 !important;
+  box-shadow: 4px 4px 0 #e11d48 !important;
+}
+body.pl-theme-manga-ink-print .btn-add-main:active {
+  transform: translate(3px, 3px) !important;
+  box-shadow: 1px 1px 0 #111111 !important;
+}
+
+body.pl-theme-manga-ink-print .nav-group-toggle {
+  color: #111111 !important;
+  border-bottom: 1.5px solid #111111;
+  border-radius: 0 !important;
+  padding-bottom: 4px;
+}
+
+body.pl-theme-manga-ink-print .nav-item {
+  color: #111111 !important;
+  border: 2px solid transparent !important;
+  border-radius: 2px !important;
+  font-weight: 700;
+}
+body.pl-theme-manga-ink-print .nav-item:hover {
+  background: #efe8d8 !important;
+  border-color: #111111 !important;
+}
+body.pl-theme-manga-ink-print .nav-item.active {
+  background: #111111 !important;
+  color: #faf7f0 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 3px 3px 0 #e11d48 !important;
+}
+body.pl-theme-manga-ink-print .nav-item.active::before {
+  display: none !important;
+}
+body.pl-theme-manga-ink-print .nav-badge {
+  background: #faf7f0 !important;
+  color: #111111 !important;
+  border: 1.5px solid #111111 !important;
+  border-radius: 2px !important;
+}
+body.pl-theme-manga-ink-print .nav-item.active .nav-badge {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+  border-color: #ffffff !important;
+}
+
+body.pl-theme-manga-ink-print .sidebar-footer {
+  background: #efe8d8;
+  border-top: 2.5px solid #111111 !important;
+  margin: 0 -12px -14px -12px;
+  padding: 10px 12px 12px 12px;
+}
+body.pl-theme-manga-ink-print .db-pill {
+  background: #fffdf8 !important;
+  border: 2px solid #111111 !important;
+  color: #111111 !important;
+  font-weight: 700;
+}
+
+/* ---------- Topbar (Editorial Issue Masthead) ---------- */
+body.pl-theme-manga-ink-print .topbar {
+  background: #faf7f0 !important;
+  border-bottom: 3px solid #111111 !important;
+  padding-bottom: 12px;
+}
+body.pl-theme-manga-ink-print .page-title {
+  color: #111111 !important;
+  font-weight: 900 !important;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+}
+
+/* ---------- Comic Panels, Screentone Headers & KPIs ---------- */
+body.pl-theme-manga-ink-print .panel,
+body.pl-theme-manga-ink-print .kpi-card,
+body.pl-theme-manga-ink-print .pref-card,
+body.pl-theme-manga-ink-print .pl-card,
+body.pl-theme-manga-ink-print .drama-card,
+body.pl-theme-manga-ink-print .award-card,
+body.pl-theme-manga-ink-print .yt-card,
+body.pl-theme-manga-ink-print .gif-card,
+body.pl-theme-manga-ink-print .empty-state {
+  background: #fffdf8 !important;
+  border: 2.5px solid #111111 !important;
+  box-shadow: 5px 5px 0 #111111 !important;
+  color: #111111 !important;
+}
+
+body.pl-theme-manga-ink-print .panel-header {
+  background-color: #111111 !important;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px) !important;
+  background-size: 6px 6px !important;
+  color: #faf7f0 !important;
+  margin: -18px -20px 14px -20px;
+  padding: 10px 18px !important;
+  border-bottom: 3px solid #e11d48 !important;
+}
+body.pl-theme-manga-ink-print .panel-header h2,
+body.pl-theme-manga-ink-print .panel-header h3 {
+  color: #faf7f0 !important;
+  text-transform: uppercase;
+  font-weight: 900 !important;
+  letter-spacing: 0.04em;
+}
+body.pl-theme-manga-ink-print .panel-header p {
+  color: #e4e4e7 !important;
+}
+
+body.pl-theme-manga-ink-print .kpi-card::before {
+  height: 5px !important;
+  background: repeating-linear-gradient(-45deg, #111111 0 6px, #e11d48 6px 12px) !important;
+  opacity: 1 !important;
+}
+body.pl-theme-manga-ink-print .kpi-value {
+  color: #111111 !important;
+  font-weight: 900 !important;
+}
+
+body.pl-theme-manga-ink-print .pl-card-icon {
+  background: #efe8d8 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 2px 2px 0 #111111;
+}
+body.pl-theme-manga-ink-print .pl-pill {
+  background: #efe8d8 !important;
+  border: 1.5px solid #111111 !important;
+  color: #111111 !important;
+  border-radius: 2px !important;
+}
+body.pl-theme-manga-ink-print .pl-pill-showcase {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+}
+
+/* ---------- Manga Panel Cards & Screentone Hover ---------- */
+body.pl-theme-manga-ink-print .media-card {
+  background: #fffdf8 !important;
+  border: 2.5px solid #111111 !important;
+  box-shadow: 5px 5px 0 #111111 !important;
+  transition: transform 0.1s ease, box-shadow 0.1s ease !important;
+}
+body.pl-theme-manga-ink-print .media-card:hover {
+  transform: translate(-2px, -3px) !important;
+  box-shadow: 7px 8px 0 #e11d48 !important;
+}
+body.pl-theme-manga-ink-print .card-cover {
+  border-bottom: 2.5px solid #111111 !important;
+}
+body.pl-theme-manga-ink-print .card-plat-chip {
+  background: #111111 !important;
+  color: #faf7f0 !important;
+  border: 1.5px solid #111111 !important;
+}
+body.pl-theme-manga-ink-print .card-genre-chip {
+  background: #efe8d8 !important;
+  color: #111111 !important;
+  border: 1.5px solid #111111 !important;
+}
+
+/* ---------- Speed-Line Diagonal Ink Progress Bars ---------- */
+body.pl-theme-manga-ink-print .prog-bar-wrap,
+body.pl-theme-manga-ink-print .hltb-bar-track {
+  height: 11px !important;
+  background: #faf7f0 !important;
+  border: 2px solid #111111 !important;
+}
+body.pl-theme-manga-ink-print .prog-bar-fill,
+body.pl-theme-manga-ink-print .hltb-bar-fill {
+  background: repeating-linear-gradient(
+    -45deg,
+    #111111 0px,
+    #111111 6px,
+    #e11d48 6px,
+    #e11d48 11px
+  ) !important;
+}
+
+/* ---------- Buttons, Chips & Inputs ---------- */
+body.pl-theme-manga-ink-print .btn-primary,
+body.pl-theme-manga-ink-print .btn-secondary,
+body.pl-theme-manga-ink-print .btn-ghost,
+body.pl-theme-manga-ink-print .btn-danger-outline,
+body.pl-theme-manga-ink-print .chip,
+body.pl-theme-manga-ink-print .pill,
+body.pl-theme-manga-ink-print .pref-choice-btn,
+body.pl-theme-manga-ink-print .settings-nav-btn {
+  border: 2px solid #111111 !important;
+  box-shadow: 3px 3px 0 #111111 !important;
+  font-weight: 800 !important;
+}
+body.pl-theme-manga-ink-print .btn-primary {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+}
+body.pl-theme-manga-ink-print .btn-secondary,
+body.pl-theme-manga-ink-print .btn-ghost,
+body.pl-theme-manga-ink-print .chip,
+body.pl-theme-manga-ink-print .pill,
+body.pl-theme-manga-ink-print .pref-choice-btn {
+  background: #fffdf8 !important;
+  color: #111111 !important;
+}
+body.pl-theme-manga-ink-print .chip.active,
+body.pl-theme-manga-ink-print .pill.active,
+body.pl-theme-manga-ink-print .pref-choice-btn.active,
+body.pl-theme-manga-ink-print .settings-nav-btn.active {
+  background: #111111 !important;
+  color: #faf7f0 !important;
+  box-shadow: 3px 3px 0 #e11d48 !important;
+}
+body.pl-theme-manga-ink-print .btn-primary:active,
+body.pl-theme-manga-ink-print .btn-secondary:active,
+body.pl-theme-manga-ink-print .chip:active {
+  transform: translate(2px, 2px) !important;
+  box-shadow: 1px 1px 0 #111111 !important;
+}
+
+body.pl-theme-manga-ink-print input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.pl-theme-manga-ink-print select,
+body.pl-theme-manga-ink-print textarea,
+body.pl-theme-manga-ink-print .quick-search {
+  background: #ffffff !important;
+  color: #111111 !important;
+  border: 2px solid #111111 !important;
+}
+
+/* ---------- Modals & Speech-Bubble Toast ---------- */
+body.pl-theme-manga-ink-print .modal-card {
+  background: #faf7f0 !important;
+  border: 3px solid #111111 !important;
+  box-shadow: 8px 8px 0 #111111 !important;
+  color: #111111 !important;
+}
+body.pl-theme-manga-ink-print .modal-header,
+body.pl-theme-manga-ink-print .ep-modal-header {
+  background: #111111 !important;
+  color: #faf7f0 !important;
+  border-bottom: 3px solid #e11d48 !important;
+}
+body.pl-theme-manga-ink-print .modal-header h2,
+body.pl-theme-manga-ink-print .modal-header h3 {
+  color: #faf7f0 !important;
+}
+body.pl-theme-manga-ink-print .toast {
+  background: #fffdf8 !important;
+  color: #111111 !important;
+  border: 2.5px solid #111111 !important;
+  box-shadow: 5px 5px 0 #e11d48 !important;
+  font-weight: 800 !important;
+}

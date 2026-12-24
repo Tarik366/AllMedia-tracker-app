@@ -1,0 +1,75 @@
+{
+  "id": "frutiger-aero-2007",
+  "name": "Frutiger Aero 2007 (Kristal Cam)",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🫧",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "2007 Windows Vista / Wii / Aqua döneminin parlak kristal cam estetiği: gökyüzü-zümrüt aurora arka plan, buzlu yarı saydam cam paneller, 2 katlı jel parlak düğmeler ve parlayan zümrüt ilerleme çubukları.",
+  "preview_colors": ["#D7F4FF", "#FFFFFF", "#0EA5E9", "#22C55E", "#0B2545"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#d8f3ff",
+      "--bg-elevated": "rgba(255, 255, 255, 0.84)",
+      "--bg-card": "rgba(255, 255, 255, 0.78)",
+      "--bg-card-hover": "rgba(255, 255, 255, 0.94)",
+      "--bg-input": "rgba(255, 255, 255, 0.9)",
+      "--border": "rgba(14, 116, 144, 0.24)",
+      "--border-strong": "rgba(2, 132, 199, 0.45)",
+      "--text-main": "#0b2545",
+      "--text-muted": "#234b6e",
+      "--text-dim": "#517594",
+      "--text-on-accent": "#ffffff",
+      "--surface-panel": "rgba(255, 255, 255, 0.74)",
+      "--surface-card": "rgba(255, 255, 255, 0.8)",
+      "--surface-sub": "rgba(232, 248, 255, 0.82)",
+      "--surface-sidebar": "rgba(240, 250, 255, 0.76)",
+      "--accent": "#0284c7",
+      "--accent-2": "#16a34a",
+      "--accent-glow": "rgba(14, 165, 233, 0.35)",
+      "--success": "#16a34a",
+      "--warning": "#ca8a04",
+      "--danger": "#dc2626",
+      "--info": "#0284c7",
+      "--pill-info": "#0369a1",
+      "--pill-cyan": "#0e7490",
+      "--pill-success": "#15803d",
+      "--pill-warning": "#a16207",
+      "--pill-amber": "#b45309",
+      "--pill-danger": "#be123c",
+      "--pill-purple": "#6d28d9",
+      "--pill-pink": "#be185d",
+      "--pill-orange": "#c2410c",
+      "--radius-sm": "10px",
+      "--radius-md": "14px",
+      "--radius-lg": "18px",
+      "--shadow-lg": "0 16px 40px rgba(2, 132, 199, 0.22)"
+    },
+    "font_family": "'Segoe UI', 'Calibri', 'Trebuchet MS', sans-serif"
+  },
+  "categories": {
+    "game": { "icon": "🫧", "color": "#0284c7" },
+    "movie": { "icon": "💿", "color": "#0891b2" },
+    "series": { "icon": "🌐", "color": "#0ea5e9" },
+    "anime": { "icon": "✨", "color": "#16a34a" },
+    "manga": { "icon": "🌿", "color": "#15803d" },
+    "book": { "icon": "💧", "color": "#0369a1" }
+  },
+  "presets": {
+    "award_templates": {
+      "frutiger_aero_2000s": {
+        "label": "2000'ler Nostalji & Rüya Estetiği Ödülleri",
+        "items": [
+          { "icon": "🫧", "title": "En Ferah & İyimser Görsel Dünya" },
+          { "icon": "🌐", "title": "En İyi 2000'ler / Y2K Ruhu" },
+          { "icon": "🌿", "title": "En Huzurlu Doğa & Su Atmosferi" },
+          { "icon": "💿", "title": "En İyi Elektronik / Ambient Müzik" },
+          { "icon": "✨", "title": "Geleceğe Umut Veren Favori Yapım" }
+        ]
+      }
+    }
+  }
+}

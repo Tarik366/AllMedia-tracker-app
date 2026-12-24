@@ -41,11 +41,28 @@ def resolve_runtime_paths(
     frozen = bool(getattr(sys, "frozen", False)) if is_frozen is None else bool(is_frozen)
     env_map = os.environ if env is None else env
     src_root = source_root if source_root is not None else Path(__file__).resolve().parent.parent
+    is_android = str(env_map.get("MEDYA_ANDROID", "")).strip() == "1" or bool(env_map.get("ANDROID_ARGUMENT"))
+    override_data = str(env_map.get("MEDYA_DATA_DIR", "")).strip()
+    override_bundle = str(env_map.get("MEDYA_BUNDLE_DIR", "")).strip()
+
+    if override_data or override_bundle or is_android:
+        bundle_dir = Path(override_bundle).resolve() if override_bundle else src_root
+        data_dir = Path(override_data).resolve() if override_data else (src_root / "data")
+        return {
+            "is_frozen": frozen,
+            "is_portable": True,
+            "is_android": is_android,
+            "base_dir": bundle_dir,
+            "bundle_dir": bundle_dir,
+            "app_dir": bundle_dir,
+            "data_dir": data_dir,
+        }
 
     if not frozen:
         return {
             "is_frozen": False,
             "is_portable": True,
+            "is_android": False,
             "base_dir": src_root,
             "bundle_dir": src_root,
             "app_dir": src_root,
@@ -70,6 +87,7 @@ def resolve_runtime_paths(
     return {
         "is_frozen": True,
         "is_portable": portable_marker,
+        "is_android": False,
         "base_dir": bundle_dir,
         "bundle_dir": bundle_dir,
         "app_dir": app_dir,
@@ -80,6 +98,7 @@ def resolve_runtime_paths(
 _PATHS = resolve_runtime_paths()
 IS_FROZEN: bool = _PATHS["is_frozen"]
 IS_PORTABLE: bool = _PATHS["is_portable"]
+IS_ANDROID: bool = _PATHS["is_android"]
 BASE_DIR: Path = _PATHS["base_dir"]
 BUNDLE_DIR: Path = _PATHS["bundle_dir"]
 APP_DIR: Path = _PATHS["app_dir"]
@@ -92,6 +111,37 @@ PLUGINS_USER_DIR: Path = DATA_DIR / "plugins"
 LOGS_DIR: Path = DATA_DIR / "logs"
 LOG_FILE: Path = LOGS_DIR / "app.log"
 DB_PATH: Path = DATA_DIR / "media_tracker.db"
+
+
+def apply_runtime_paths(data_dir: str | Path, bundle_dir: str | Path | None = None, *, is_android: bool = False) -> dict[str, Any]:
+    """Android (Chaquopy) veya özel başlatıcılar için çalışma dizinlerini canlı günceller."""
+    global _PATHS, IS_FROZEN, IS_PORTABLE, IS_ANDROID, BASE_DIR, BUNDLE_DIR, APP_DIR
+    global STATIC_DIR, DATA_DIR, COVERS_DIR, GIFS_DIR, PLUGINS_BUILTIN_DIR, PLUGINS_USER_DIR
+    global LOGS_DIR, LOG_FILE, DB_PATH
+
+    os.environ["MEDYA_DATA_DIR"] = str(Path(data_dir).resolve())
+    if bundle_dir is not None:
+        os.environ["MEDYA_BUNDLE_DIR"] = str(Path(bundle_dir).resolve())
+    if is_android:
+        os.environ["MEDYA_ANDROID"] = "1"
+
+    _PATHS = resolve_runtime_paths()
+    IS_FROZEN = _PATHS["is_frozen"]
+    IS_PORTABLE = _PATHS["is_portable"]
+    IS_ANDROID = _PATHS["is_android"]
+    BASE_DIR = _PATHS["base_dir"]
+    BUNDLE_DIR = _PATHS["bundle_dir"]
+    APP_DIR = _PATHS["app_dir"]
+    STATIC_DIR = BUNDLE_DIR / "static"
+    DATA_DIR = _PATHS["data_dir"]
+    COVERS_DIR = DATA_DIR / "covers"
+    GIFS_DIR = DATA_DIR / "gifs"
+    PLUGINS_BUILTIN_DIR = BUNDLE_DIR / "plugins"
+    PLUGINS_USER_DIR = DATA_DIR / "plugins"
+    LOGS_DIR = DATA_DIR / "logs"
+    LOG_FILE = LOGS_DIR / "app.log"
+    DB_PATH = DATA_DIR / "media_tracker.db"
+    return dict(_PATHS)
 
 VALID_CATEGORIES = {"game", "movie", "series", "anime", "manga", "book", "youtube"}
 VALID_STATUSES = {"in_progress", "completed", "planned", "on_hold", "dropped"}

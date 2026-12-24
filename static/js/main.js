@@ -215,6 +215,9 @@ function switchView(view, category = null) {
   }
 
   $("#sidebar").classList.remove("open");
+  $$("#mobileBottomNav [data-mbn-view]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mbnView === view);
+  });
   renderCurrentView();
 }
 
@@ -437,6 +440,86 @@ function bindCoreEvents() {
       }
     }
   });
+  // Mobile Bottom Nav + Android Hardware Back & Share-to-App Bridge
+  $$("#mobileBottomNav [data-mbn-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.mbnView;
+      switchView(v, v === "library" ? "all" : null);
+    });
+  });
+  $("#btnMobileAdd")?.addEventListener("click", () => {
+    if (state.currentView === "youtube") openYoutubeModal(null);
+    else if (state.currentView === "gifs") openGifModal(null);
+    else openEntryModal(null);
+  });
+  $("#btnMobileDrawer")?.addEventListener("click", () => {
+    $("#sidebar")?.classList.toggle("open");
+  });
+
+  window.__medyaHandleBackPress = () => {
+    if ($("#sidebar")?.classList.contains("open")) {
+      $("#sidebar").classList.remove("open");
+      return true;
+    }
+    const openModal = document.querySelector(".modal-backdrop.open");
+    if (openModal) {
+      closeEntryModal();
+      closeEpisodesModal();
+      closeAwardModal();
+      closeCalendarEventModal();
+      closeYoutubeModal();
+      closeGifModal();
+      closeDramaModal();
+      closeDramaEventModal();
+      closeDramaLightbox();
+      closeThemeBuilderModal();
+      closePluginConfigModal();
+      closePluginReportModal();
+      return true;
+    }
+    if (state.currentView !== "dashboard") {
+      switchView("dashboard");
+      return true;
+    }
+    return false;
+  };
+
+  window.__medyaHandleAndroidShare = (rawText) => {
+    const text = String(rawText || "").trim();
+    if (!text) return;
+    const urlMatch = text.match(/https?:\/\/\S+/i);
+    const sharedUrl = urlMatch ? urlMatch[0] : "";
+    if (/youtube\.com|youtu\.be/i.test(sharedUrl)) {
+      switchView("youtube");
+      openYoutubeModal(null);
+      const inp = $("#ytUrlInput");
+      if (inp) {
+        inp.value = sharedUrl;
+        $("#btnYtResolve")?.click();
+      }
+      return;
+    }
+    if (/\.gif(\?|$)|tenor\.com|giphy\.com/i.test(sharedUrl)) {
+      switchView("gifs");
+      openGifModal(null);
+      const inp = $("#gifRemoteUrl");
+      if (inp) {
+        inp.value = sharedUrl;
+        $("#btnGifCacheUrl")?.click();
+      }
+      return;
+    }
+    openEntryModal(null);
+    const searchInp = $("#onlineSearchInput");
+    if (searchInp) {
+      searchInp.value = sharedUrl || text;
+      if (/novelupdates\.com/i.test(sharedUrl)) {
+        const catBtn = document.querySelector('#categoryPicker [data-cat="book"]');
+        catBtn?.click();
+      }
+      $("#btnOnlineSearch")?.click();
+    }
+  };
 }
 
 function bindFrontendErrorLogging() {

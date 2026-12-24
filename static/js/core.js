@@ -511,6 +511,12 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 
 function openExternalUrlRaw(url) {
   if (!url) return;
+  if (typeof window !== "undefined" && window.MedyaAndroid && typeof window.MedyaAndroid.openExternal === "function") {
+    try {
+      window.MedyaAndroid.openExternal(url);
+      return;
+    } catch { /* fallback below */ }
+  }
   api("/api/open-external", { method: "POST", body: JSON.stringify({ url }) }).catch(() => {
     window.open(url, "_blank", "noopener,noreferrer");
   });

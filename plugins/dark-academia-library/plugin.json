@@ -1,0 +1,75 @@
+{
+  "id": "dark-academia-library",
+  "name": "Karanlık Kütüphane & Altın Varak",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🕯️",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "Mum ışığında Viktorya dönemi çalışma odası: maun deri yüzeyler, parşömen kremi serif tipografi, çift hatlı altın varak çerçeveler, kütüphane lambası zümrüdü ve pirinç ilerleme çubukları.",
+  "preview_colors": ["#140F0C", "#211813", "#D4AF37", "#15803D", "#F3E8D2"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#120d0a",
+      "--bg-elevated": "#1b1410",
+      "--bg-card": "#211813",
+      "--bg-card-hover": "#2b2019",
+      "--bg-input": "#150f0c",
+      "--border": "rgba(212, 175, 55, 0.28)",
+      "--border-strong": "rgba(212, 175, 55, 0.58)",
+      "--text-main": "#f3e8d2",
+      "--text-muted": "#c7b292",
+      "--text-dim": "#8c775c",
+      "--text-on-accent": "#140f0c",
+      "--surface-panel": "rgba(27, 20, 16, 0.94)",
+      "--surface-card": "rgba(33, 24, 19, 0.94)",
+      "--surface-sub": "rgba(20, 15, 12, 0.9)",
+      "--surface-sidebar": "rgba(20, 14, 11, 0.97)",
+      "--accent": "#d4af37",
+      "--accent-2": "#9f2b2b",
+      "--accent-glow": "rgba(212, 175, 55, 0.28)",
+      "--success": "#22c55e",
+      "--warning": "#eab308",
+      "--danger": "#ef4444",
+      "--info": "#d4af37",
+      "--pill-info": "#e8d5a8",
+      "--pill-cyan": "#d4af37",
+      "--pill-success": "#86efac",
+      "--pill-warning": "#f5d76e",
+      "--pill-amber": "#f3c65f",
+      "--pill-danger": "#fca5a5",
+      "--pill-purple": "#d8b4fe",
+      "--pill-pink": "#f5b7c8",
+      "--pill-orange": "#fdba74",
+      "--radius-sm": "4px",
+      "--radius-md": "6px",
+      "--radius-lg": "8px",
+      "--shadow-lg": "0 20px 48px rgba(0, 0, 0, 0.65)"
+    },
+    "font_family": "'Georgia', 'Palatino Linotype', 'Book Antiqua', serif"
+  },
+  "categories": {
+    "game": { "icon": "♟️", "color": "#d4af37" },
+    "movie": { "icon": "🎭", "color": "#b91c1c" },
+    "series": { "icon": "🕰️", "color": "#ca8a04" },
+    "anime": { "icon": "🌙", "color": "#d97706" },
+    "manga": { "icon": "📜", "color": "#b45309" },
+    "book": { "icon": "🕯️", "color": "#15803d" }
+  },
+  "presets": {
+    "award_templates": {
+      "dark_academia_classics": {
+        "label": "Edebiyat, Sinema & Başyapıt Ödülleri",
+        "items": [
+          { "icon": "🕯️", "title": "En Büyüleyici Atmosfer & Dünya Kurulumu" },
+          { "icon": "📜", "title": "En Güçlü Senaryo & Edebi Anlatım" },
+          { "icon": "🎻", "title": "En Etkileyici Orkestra / Klasik Müzik" },
+          { "icon": "🎭", "title": "En Derin & Trajik Karakter Gelişimi" },
+          { "icon": "🏛️", "title": "Yıllar Sonra Bile Hatırlanacak Başyapıt" }
+        ]
+      }
+    }
+  }
+}

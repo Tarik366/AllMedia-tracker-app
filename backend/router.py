@@ -156,6 +156,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     "version": config.APP_VERSION,
                     "frozen": config.IS_FROZEN,
                     "portable": config.IS_PORTABLE,
+                    "android": config.IS_ANDROID,
                     "db": str(config.DB_PATH),
                 })
             elif path == "/api/entries":
@@ -1715,6 +1716,9 @@ class AppHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("Sadece geçerli http/https adresleri açılabilir.")
+        if config.IS_ANDROID:
+            self.send_json({"ok": True, "url": url, "android_delegate": True})
+            return
         bcfg = db.load_browser_settings()
         pref = str(body.get("browser") or bcfg.get("external_browser") or "system").strip().lower()
         info = browsers.open_url_in_browser(url, browser_id=pref, oauth_clean=False)
