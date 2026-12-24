@@ -1,7 +1,7 @@
 /* Dashboard Columns */
 .dashboard-columns {
-  display: grid;
-  grid-template-columns: 1.15fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 18px;
 }
 
