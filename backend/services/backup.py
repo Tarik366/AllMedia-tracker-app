@@ -51,6 +51,15 @@ def export_full_backup() -> dict[str, Any]:
                     val["refresh_token"] = ""
                 elif r["setting_key"] == "mal_oauth_pending":
                     continue
+                elif r["setting_key"].startswith("plugin_cfg:") and isinstance(val, dict):
+                    redacted = {}
+                    for pk, pv in val.items():
+                        low_pk = str(pk).lower()
+                        if any(s in low_pk for s in ("secret", "token", "key", "password", "webhook")):
+                            redacted[pk] = ""
+                        else:
+                            redacted[pk] = pv
+                    val = redacted
                 settings_map[r["setting_key"]] = val
             episodes_out = [
                 db.episode_row_to_dict(r)

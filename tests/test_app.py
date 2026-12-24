@@ -41,11 +41,18 @@ def make_gif(w: int, h: int) -> bytes:
 class MedyaGunluguEndToEndTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._orig_paths = (config.DATA_DIR, config.COVERS_DIR, config.GIFS_DIR, config.DB_PATH)
+        cls._orig_paths = (
+            config.DATA_DIR,
+            config.COVERS_DIR,
+            config.GIFS_DIR,
+            config.PLUGINS_USER_DIR,
+            config.DB_PATH,
+        )
         cls._tmp = Path(tempfile.mkdtemp(prefix="medya_test_"))
         config.DATA_DIR = cls._tmp / "data"
         config.COVERS_DIR = config.DATA_DIR / "covers"
         config.GIFS_DIR = config.DATA_DIR / "gifs"
+        config.PLUGINS_USER_DIR = config.DATA_DIR / "plugins"
         config.DB_PATH = config.DATA_DIR / "media_tracker.db"
         db.init_db()
 
@@ -57,9 +64,17 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        from backend.services import plugins
+        plugins.unload_all_plugins()
         cls.httpd.shutdown()
         cls.httpd.server_close()
-        config.DATA_DIR, config.COVERS_DIR, config.GIFS_DIR, config.DB_PATH = cls._orig_paths
+        (
+            config.DATA_DIR,
+            config.COVERS_DIR,
+            config.GIFS_DIR,
+            config.PLUGINS_USER_DIR,
+            config.DB_PATH,
+        ) = cls._orig_paths
         shutil.rmtree(cls._tmp, ignore_errors=True)
 
     def req(self, method: str, path: str, body=None):
@@ -79,7 +94,7 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             "/css/base.css", "/css/library.css", "/css/features.css", "/css/archive.css",
             "/js/main.js", "/js/core.js", "/js/dashboard.js", "/js/library.js",
             "/js/episodes.js", "/js/tierlist.js", "/js/awards.js", "/js/calendar.js",
-            "/js/youtube.js", "/js/gifs.js", "/js/search_engines.js", "/js/settings.js",
+            "/js/youtube.js", "/js/gifs.js", "/js/search_engines.js", "/js/settings.js", "/js/plugins.js",
         ]
         for a in assets:
             st, _, raw = self.req("GET", a)
@@ -2118,6 +2133,160 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         finally:
             msrv.shutdown()
             msrv.server_close()
+
+    def test_24_two_tier_plugin_system_json_and_python(self) -> None:
+        import io
+        import zipfile
+        from backend.services import plugins
+
+        def req_allow_err(method: str, path: str, body=None):
+            try:
+                return self.req(method, path, body)
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.headers.get("Content-Type", ""), exc.read()
+
+        # 1. Built-in plugins discovered (2 JSON cosmetic + 1 Python feature), Python disabled & untrusted by default
+        st, _, raw = self.req("GET", "/api/plugins")
+        self.assertEqual(st, 200)
+        plist = {p["id"]: p for p in json.loads(raw)["plugins"]}
+        self.assertIn("sakura-bloom", plist)
+        self.assertIn("cyber-crt", plist)
+        self.assertIn("activity-journal", plist)
+        self.assertEqual(plist["sakura-bloom"]["type"], "cosmetic")
+        self.assertEqual(plist["activity-journal"]["type"], "python")
+        self.assertFalse(plist["activity-journal"]["enabled"])
+        self.assertFalse(plist["activity-journal"]["trusted"])
+
+        # 2. Exclusive cosmetic theme toggle + bundle variables & award templates + JSON export
+        st, _, raw = self.req("POST", "/api/plugins/sakura-bloom/toggle", {"enabled": True})
+        self.assertEqual(st, 200)
+        b1 = json.loads(raw)["bundle"]
+        self.assertEqual(b1["theme"]["variables"]["--accent"], "#f472b6")
+        self.assertIn("sakura-bloom:sakura_season", b1["presets"]["award_templates"])
+
+        st, _, raw = self.req("POST", "/api/plugins/cyber-crt/toggle", {"enabled": True})
+        self.assertEqual(st, 200)
+        b2 = json.loads(raw)["bundle"]
+        self.assertEqual(b2["theme"]["variables"]["--accent"], "#00f5d4")
+        self.assertNotIn("sakura-bloom:sakura_season", b2["presets"]["award_templates"])
+
+        st_exp, _, exp_bytes = self.req("GET", "/api/plugins/sakura-bloom/export")
+        self.assertEqual(st_exp, 200)
+        self.assertEqual(json.loads(exp_bytes)["id"], "sakura-bloom")
+
+        # 3. Visual Theme Builder creates sanitized user JSON plugin & sanitizes unsafe CSS
+        st, _, c_raw = self.req("POST", "/api/plugins/create-cosmetic", {
+            "enable_after": True,
+            "manifest": {
+                "id": "custom-emerald",
+                "name": "Emerald Studio",
+                "author": "TestUser",
+                "theme": {
+                    "variables": {
+                        "--accent": "#10b981",
+                        "--bad-inj": "red; } body { display:none }",
+                    }
+                },
+                "custom_css": ".card { color: red; }</style><script>alert(1)</script>",
+            },
+        })
+        self.assertEqual(st, 201)
+        c_res = json.loads(c_raw)
+        self.assertEqual(c_res["plugin_id"], "custom-emerald")
+        self.assertEqual(c_res["bundle"]["theme"]["variables"]["--accent"], "#10b981")
+        self.assertNotIn("--bad-inj", c_res["bundle"]["theme"]["variables"])
+        self.assertNotIn("</style>", c_res["bundle"]["custom_css"].lower())
+        self.assertTrue((config.PLUGINS_USER_DIR / "custom-emerald.json").is_file())
+
+        # 4. Python plugin trust gate -> untrusted rejected (400), trusted loads & executes hooks + routes!
+        st_no_trust, _, _ = req_allow_err("POST", "/api/plugins/activity-journal/toggle", {"enabled": True, "trust": False})
+        self.assertEqual(st_no_trust, 400)
+
+        st_ok, _, t_raw = self.req("POST", "/api/plugins/activity-journal/toggle", {"enabled": True, "trust": True})
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(json.loads(t_raw)["ok"])
+
+        # Asset serving allows ui.js but strictly blocks .py source access!
+        st_js, ctype_js, js_bytes = self.req("GET", "/api/plugins/activity-journal/assets/ui.js")
+        self.assertEqual(st_js, 200)
+        self.assertIn("javascript", ctype_js)
+        self.assertIn("registerTopbarButton", js_bytes.decode("utf-8"))
+
+        st_py_blk, _, _ = req_allow_err("GET", "/api/plugins/activity-journal/assets/main.py")
+        self.assertEqual(st_py_blk, 404)
+
+        # Creating an entry fires entry_created hook into activity-journal!
+        self.req("POST", "/api/entries", {
+            "title": "Plugin Hook Trigger Game",
+            "category": "game",
+            "status": "in_progress",
+            "progress_current": 5,
+        })
+        st_sum, _, sum_raw = self.req("GET", "/api/plugins/activity-journal/custom/summary")
+        self.assertEqual(st_sum, 200)
+        sum_data = json.loads(sum_raw)
+        self.assertGreaterEqual(sum_data["stats"]["event_count"], 1)
+        self.assertTrue(any("Plugin Hook Trigger Game" in ev["title"] for ev in sum_data["events"]))
+
+        # Plugin config saves & redacts secret/token/webhook keys in backup export!
+        st_cfg, _, _ = self.req("PUT", "/api/plugins/activity-journal/config", {
+            "config": {"track_updates": False, "max_events": 50, "discord_webhook": "https://secret.hook/123"}
+        })
+        self.assertEqual(st_cfg, 200)
+        _, _, bkp_raw = self.req("GET", "/api/export")
+        bkp_pl_cfg = json.loads(bkp_raw)["settings"]["plugin_cfg:activity-journal"]
+        self.assertEqual(bkp_pl_cfg["max_events"], 50)
+        self.assertEqual(bkp_pl_cfg["discord_webhook"], "")
+
+        # 5. Safe ZIP installer rejects path traversal (../evil.txt) & installs valid Python zip plugin cleanly
+        bad_buf = io.BytesIO()
+        with zipfile.ZipFile(bad_buf, "w") as zf:
+            zf.writestr("../evil.txt", "boom")
+            zf.writestr("plugin.json", json.dumps({"id": "evil", "name": "Evil", "type": "cosmetic"}))
+        st_bad_zip, _, _ = req_allow_err("POST", "/api/plugins/install", {
+            "filename": "evil.zip",
+            "content_base64": base64.b64encode(bad_buf.getvalue()).decode("ascii"),
+        })
+        self.assertEqual(st_bad_zip, 400)
+
+        good_buf = io.BytesIO()
+        with zipfile.ZipFile(good_buf, "w") as zf:
+            zf.writestr("my-zip-py/plugin.json", json.dumps({
+                "id": "zip-greeter",
+                "name": "Zip Greeter",
+                "version": "1.2.0",
+                "type": "python",
+                "entry": "main.py",
+            }))
+            zf.writestr("my-zip-py/main.py", (
+                "def on_load(ctx):\n"
+                "    ctx.register_route('GET', '/ping', lambda qs, body, c: {'ok': True, 'pong': 'zip-works'})\n"
+            ))
+        st_good_zip, _, gz_raw = self.req("POST", "/api/plugins/install", {
+            "filename": "zip-greeter.zip",
+            "content_base64": base64.b64encode(good_buf.getvalue()).decode("ascii"),
+        })
+        self.assertEqual(st_good_zip, 201)
+        self.assertEqual(json.loads(gz_raw)["plugin_id"], "zip-greeter")
+
+        # Trust & enable installed zip plugin -> invoke its custom route!
+        self.req("POST", "/api/plugins/zip-greeter/toggle", {"enabled": True, "trust": True})
+        st_ping, _, ping_raw = self.req("GET", "/api/plugins/zip-greeter/custom/ping")
+        self.assertEqual(st_ping, 200)
+        self.assertEqual(json.loads(ping_raw)["pong"], "zip-works")
+
+        # Built-in plugin cannot be deleted (400); user plugins delete cleanly (200)!
+        st_del_bi, _, _ = req_allow_err("DELETE", "/api/plugins/sakura-bloom")
+        self.assertEqual(st_del_bi, 400)
+
+        st_del_u1, _, _ = self.req("DELETE", "/api/plugins/zip-greeter")
+        self.assertEqual(st_del_u1, 200)
+        st_del_u2, _, _ = self.req("DELETE", "/api/plugins/custom-emerald")
+        self.assertEqual(st_del_u2, 200)
+        self.req("POST", "/api/plugins/activity-journal/toggle", {"enabled": False})
+        self.req("POST", "/api/plugins/cyber-crt/toggle", {"enabled": False})
+        self.assertFalse((config.PLUGINS_USER_DIR / "custom-emerald.json").exists())
+        plugins.unload_all_plugins()
 
 
 if __name__ == "__main__":

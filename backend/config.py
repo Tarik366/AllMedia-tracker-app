@@ -27,6 +27,8 @@ STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = BASE_DIR / "data"
 COVERS_DIR = DATA_DIR / "covers"
 GIFS_DIR = DATA_DIR / "gifs"
+PLUGINS_BUILTIN_DIR = BASE_DIR / "plugins"
+PLUGINS_USER_DIR = DATA_DIR / "plugins"
 DB_PATH = DATA_DIR / "media_tracker.db"
 
 VALID_CATEGORIES = {"game", "movie", "series", "anime", "manga", "book", "youtube"}

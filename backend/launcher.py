@@ -15,6 +15,7 @@ from http.server import ThreadingHTTPServer
 from typing import Any
 
 from . import browsers, config, db
+from .services import plugins
 from .browsers import (
     build_chromium_app_command,
     build_clean_oauth_chromium_command,
@@ -242,6 +243,7 @@ def run_app() -> None:
 
     mode = str(args.mode or "app").strip().lower()
     db.init_db()
+    plugins.load_enabled_plugins()
     bcfg = db.load_browser_settings()
     engine = str(args.engine or bcfg.get("app_window_engine") or "auto").strip().lower()
     pref_browser = str(args.browser or bcfg.get("app_browser") or "auto").strip().lower()
@@ -289,6 +291,7 @@ def run_app() -> None:
     except KeyboardInterrupt:
         httpd.shutdown()
     finally:
+        plugins.unload_all_plugins()
         httpd.server_close()
 
 

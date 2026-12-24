@@ -22,7 +22,7 @@ let mediaMissingCoversCount = 0;
 let mediaMissingDatesCount = 0;
 
 function switchSettingsTab(tabKey) {
-  const valid = new Set(["mal", "media", "search", "app", "data"]);
+  const valid = new Set(["mal", "plugins", "media", "search", "app", "data"]);
   const next = valid.has(tabKey) ? tabKey : "mal";
   $$("#settingsNav .settings-nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.settingsTab === next);

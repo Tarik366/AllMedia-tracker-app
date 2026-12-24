@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import browsers, config, db, media_utils
-from .services import backup, calendar, episodes, mal_sync, search
+from .services import backup, calendar, episodes, mal_sync, plugins, search
 
 SERVER_REF: dict[str, Any] = {"httpd": None}
 
@@ -127,6 +127,10 @@ class AppHandler(BaseHTTPRequestHandler):
             mal_sync.stop_ephemeral_oauth_listener()
         except Exception:
             pass
+        try:
+            plugins.unload_all_plugins()
+        except Exception:
+            pass
         httpd = SERVER_REF.get("httpd")
         if httpd:
             httpd.shutdown()
@@ -213,6 +217,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_image_proxy((qs.get("url", [""])[0] or "").strip())
             elif path == "/api/export":
                 self.send_json(backup.export_full_backup())
+            elif path == "/api/plugins":
+                self.send_json(plugins.list_plugins_payload())
+            elif path == "/api/plugins/bundle":
+                self.send_json(plugins.get_active_frontend_bundle())
+            elif path.startswith("/api/plugins/"):
+                self._handle_plugin_get(path, qs)
             else:
                 self.handle_static(path)
         except ValueError as exc:
@@ -305,14 +315,14 @@ class AppHandler(BaseHTTPRequestHandler):
                     push_lim = int(body.get("push_limit", 50))
                 except (TypeError, ValueError):
                     push_lim = 50
-                self.send_json(
-                    mal_sync.sync_mal_bidirectional(
-                        include_anime=include_anime,
-                        include_manga=include_manga,
-                        mode=mode,
-                        push_limit=push_lim,
-                    )
+                res = mal_sync.sync_mal_bidirectional(
+                    include_anime=include_anime,
+                    include_manga=include_manga,
+                    mode=mode,
+                    push_limit=push_lim,
                 )
+                plugins.emit_hook("sync_completed", "mal_bidirectional", res)
+                self.send_json(res)
             elif path == "/api/sync/mal/test":
                 body = self.read_json_body()
                 self.send_json(mal_sync.test_mal_api_connection(client_id_override=str(body.get("client_id") or "")))
@@ -403,6 +413,29 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_open_external(self.read_json_body())
             elif path == "/api/launch-widget":
                 self.handle_launch_widget()
+            elif path == "/api/plugins/reload":
+                res = plugins.load_enabled_plugins()
+                self.send_json({**res, **plugins.list_plugins_payload()})
+            elif path == "/api/plugins/install":
+                body = self.read_json_body()
+                fname = str(body.get("filename") or "").strip()
+                b64 = str(body.get("content_base64") or "").strip()
+                if "," in b64 and b64.startswith("data:"):
+                    b64 = b64.split(",", 1)[1]
+                if not fname or not b64:
+                    raise ValueError("Eklenti dosya adı ve içeriği gerekli.")
+                try:
+                    raw_bytes = base64.b64decode(b64)
+                except Exception as exc:
+                    raise ValueError("Eklenti dosyası çözümlenemedi.") from exc
+                self.send_json(plugins.install_uploaded_plugin(fname, raw_bytes), status=201)
+            elif path == "/api/plugins/create-cosmetic":
+                body = self.read_json_body()
+                enable_after = body.get("enable_after", True) is not False
+                manifest = body.get("manifest", body)
+                self.send_json(plugins.save_cosmetic_plugin(manifest, enable_after=enable_after), status=201)
+            elif path.startswith("/api/plugins/"):
+                self._handle_plugin_post(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query), self.read_json_body())
             elif path == "/api/shutdown":
                 self.send_json({"ok": True, "message": "Uygulama kapatılıyor..."})
                 threading.Thread(target=self._shutdown_server, daemon=True).start()
@@ -448,6 +481,8 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path.startswith("/api/calendar/events/"):
                 eid = self._parse_id(path, "/api/calendar/events/")
                 self.send_json({"event": calendar.update_calendar_event(eid, self.read_json_body())})
+            elif path.startswith("/api/plugins/"):
+                self._handle_plugin_put(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query), self.read_json_body())
             else:
                 self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
         except ValueError as exc:
@@ -513,6 +548,8 @@ class AppHandler(BaseHTTPRequestHandler):
                     finally:
                         conn.close()
                 self.send_json({"ok": True})
+            elif path.startswith("/api/plugins/"):
+                self._handle_plugin_delete(path, qs)
             else:
                 self.send_json({"error": "Uç nokta bulunamadı."}, status=404)
         except ValueError as exc:
@@ -599,6 +636,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 conn.close()
         entry_dict = db.row_to_dict(row)
         mal_sync.maybe_auto_push_entry_async(entry_dict)
+        plugins.emit_hook("entry_created", entry_dict)
         self.send_json({"entry": entry_dict}, status=201)
 
     def handle_update_entry(self, entry_id: int, body: dict[str, Any], partial: bool) -> None:
@@ -620,6 +658,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 conn.close()
         entry_dict = db.row_to_dict(row)
         mal_sync.maybe_auto_push_entry_async(entry_dict)
+        plugins.emit_hook("entry_updated", entry_dict)
         self.send_json({"entry": entry_dict})
 
     def handle_delete_entry(self, entry_id: int) -> None:
@@ -630,6 +669,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
+        plugins.emit_hook("entry_deleted", entry_id)
         self.send_json({"ok": True, "deleted_id": entry_id})
 
     # -------------------- Tier Lists & Awards --------------------
@@ -1196,6 +1236,7 @@ class AppHandler(BaseHTTPRequestHandler):
             include_manga=include_manga,
             mode=mode,
         )
+        plugins.emit_hook("sync_completed", "mal_pull", res)
         self.send_json(res)
 
     def handle_mal_oauth_callback(self, qs: dict[str, list[str]]) -> None:
@@ -1219,7 +1260,83 @@ class AppHandler(BaseHTTPRequestHandler):
         media_type, items = mal_sync.parse_mal_xml_bytes(raw_bytes)
         stats = mal_sync.sync_external_items(items, mode=mode)
         mal_sync.save_mal_sync_meta(source=f"xml:{media_type}")
-        self.send_json({"ok": True, "media_type": media_type, **stats})
+        out = {"ok": True, "media_type": media_type, **stats}
+        plugins.emit_hook("sync_completed", f"mal_xml:{media_type}", out)
+        self.send_json(out)
+
+    # -------------------- Plugin System Handlers --------------------
+
+    def _split_plugin_path(self, path: str) -> tuple[str, str]:
+        rest = path.removeprefix("/api/plugins/").strip("/")
+        if not rest:
+            raise FileNotFoundError()
+        parts = rest.split("/", 1)
+        return parts[0], (parts[1] if len(parts) > 1 else "")
+
+    def _handle_plugin_get(self, path: str, qs: dict[str, list[str]]) -> None:
+        pid, sub = self._split_plugin_path(path)
+        if sub == "config":
+            self.send_json({"ok": True, "plugin_id": pid, "config": plugins.load_plugin_config(pid)})
+            return
+        if sub == "export":
+            fname, raw = plugins.export_plugin_json(pid)
+            self.send_bytes(
+                raw,
+                "application/json; charset=utf-8",
+                status=200,
+                extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+            )
+            return
+        if sub.startswith("assets/"):
+            rel = sub.removeprefix("assets/")
+            raw, ctype = plugins.serve_plugin_asset(pid, rel)
+            self.send_bytes(raw, ctype, status=200)
+            return
+        if sub.startswith("custom/"):
+            custom_sub = "/" + sub.removeprefix("custom/").lstrip("/")
+            status, payload = plugins.dispatch_plugin_route(pid, "GET", custom_sub, qs, None)
+            self.send_json(payload, status=status)
+            return
+        raise FileNotFoundError()
+
+    def _handle_plugin_post(self, path: str, qs: dict[str, list[str]], body: dict[str, Any]) -> None:
+        pid, sub = self._split_plugin_path(path)
+        if sub == "toggle":
+            enabled = bool(body.get("enabled", False))
+            trust = bool(body.get("trust", False))
+            self.send_json(plugins.set_plugin_enabled(pid, enabled=enabled, trust=trust))
+            return
+        if sub.startswith("custom/"):
+            custom_sub = "/" + sub.removeprefix("custom/").lstrip("/")
+            status, payload = plugins.dispatch_plugin_route(pid, "POST", custom_sub, qs, body)
+            self.send_json(payload, status=status)
+            return
+        raise FileNotFoundError()
+
+    def _handle_plugin_put(self, path: str, qs: dict[str, list[str]], body: dict[str, Any]) -> None:
+        pid, sub = self._split_plugin_path(path)
+        if sub == "config":
+            saved = plugins.save_plugin_config(pid, body.get("config", body))
+            self.send_json({"ok": True, "plugin_id": pid, "config": saved})
+            return
+        if sub.startswith("custom/"):
+            custom_sub = "/" + sub.removeprefix("custom/").lstrip("/")
+            status, payload = plugins.dispatch_plugin_route(pid, "PUT", custom_sub, qs, body)
+            self.send_json(payload, status=status)
+            return
+        raise FileNotFoundError()
+
+    def _handle_plugin_delete(self, path: str, qs: dict[str, list[str]]) -> None:
+        pid, sub = self._split_plugin_path(path)
+        if not sub:
+            self.send_json(plugins.delete_user_plugin(pid))
+            return
+        if sub.startswith("custom/"):
+            custom_sub = "/" + sub.removeprefix("custom/").lstrip("/")
+            status, payload = plugins.dispatch_plugin_route(pid, "DELETE", custom_sub, qs, None)
+            self.send_json(payload, status=status)
+            return
+        raise FileNotFoundError()
 
     # -------------------- GIF Vault Handlers --------------------
 
@@ -1351,7 +1468,9 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"results": []})
             return
         try:
-            self.send_json({"results": search.search_online_media(category, query), "online": True})
+            res = search.search_online_media(category, query)
+            res = plugins.apply_search_hook(category, query, res)
+            self.send_json({"results": res, "online": True})
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             self.send_json({"results": [], "online": False, "error": f"İnternet araması yapılamadı: {exc}"}, status=200)
 

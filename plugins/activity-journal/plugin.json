@@ -1,0 +1,27 @@
+{
+  "id": "activity-journal",
+  "name": "Otomatik Aktivite Günlüğü & Rapor",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "📓",
+  "type": "python",
+  "entry": "main.py",
+  "frontend_entry": "ui.js",
+  "description": "Eklenen, güncellenen, silinen tüm kayıtları ve MAL eşitlemelerini otomatik günlüğe işler; üst bara tek tık özet raporu butonu ekler.",
+  "config_schema": [
+    {
+      "key": "track_updates",
+      "label": "Kayıt güncellemelerini de kaydet",
+      "type": "boolean",
+      "default": true,
+      "description": "Kapalıysa sadece yeni ekleme, silme ve eşitleme olayları tutulur."
+    },
+    {
+      "key": "max_events",
+      "label": "Maksimum günlük kaydı",
+      "type": "number",
+      "default": 100,
+      "description": "Eski olaylar bu sınırın üstünde otomatik kırpılır."
+    }
+  ]
+}

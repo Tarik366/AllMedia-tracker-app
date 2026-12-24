@@ -576,6 +576,14 @@
               </span>
               <span class="snav-dot" id="navDotMal" title="MAL bağlantı durumu"></span>
             </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="plugins">
+              <span class="snav-icon">🧩</span>
+              <span class="snav-text">
+                <strong>Eklentiler</strong>
+                <small>JSON temalar &amp; Python özellikler</small>
+              </span>
+              <span class="snav-badge snav-badge-ok" id="navBadgePlugins" style="display:none">0</span>
+            </button>
             <button type="button" class="settings-nav-btn" data-settings-tab="media">
               <span class="snav-icon">🖼️</span>
               <span class="snav-text">
@@ -735,6 +743,36 @@
 
                 <div class="mal-result-banner" id="malResultBanner" style="display:none"></div>
               </div>
+            </div>
+
+            <!-- PANE 1.5: PLUGINS (JSON COSMETIC + PYTHON FEATURES) -->
+            <div class="settings-pane" id="settings-pane-plugins" data-settings-pane="plugins">
+              <div class="settings-pane-head">
+                <div>
+                  <h2>🧩 Eklentiler (JSON Tema &amp; Python Özellik)</h2>
+                  <p class="panel-sub">Kodsuz <strong>JSON</strong> kozmetik temaları veya gelişmiş <strong>Python</strong> özellik eklentilerini yönet, yükle veya kendi temanı oluştur</p>
+                </div>
+                <div class="settings-actions" style="margin-top:0">
+                  <button type="button" class="btn-primary btn-sm" id="btnOpenThemeBuilder">✨ Tema / JSON Oluştur</button>
+                  <label class="btn-secondary btn-sm file-btn">
+                    📂 .json / .zip Yükle
+                    <input type="file" id="inputPluginInstall" accept=".json,.zip" hidden />
+                  </label>
+                  <button type="button" class="btn-ghost btn-sm" id="btnReloadPlugins">🔄 Yenile</button>
+                </div>
+              </div>
+
+              <div class="pl-toolbar">
+                <div class="se-cat-tabs" id="pluginFilterPills" style="margin:0">
+                  <button type="button" class="pill active" data-pl-filter="all">🧩 Tümü</button>
+                  <button type="button" class="pill" data-pl-filter="cosmetic">🎨 Kozmetik (JSON)</button>
+                  <button type="button" class="pill" data-pl-filter="python">🐍 Özellik (Python)</button>
+                  <button type="button" class="pill" data-pl-filter="enabled">✅ Aktifler</button>
+                </div>
+                <span class="pl-folder-hint" id="pluginsFolderHint">📁 Kullanıcı eklentileri: data/plugins</span>
+              </div>
+
+              <div class="pl-grid" id="pluginsList"></div>
             </div>
 
             <!-- PANE 2: MEDIA, COVERS, DATES & EPISODES -->
@@ -1632,6 +1670,127 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- VISUAL COSMETIC / THEME BUILDER MODAL -->
+  <div class="modal-backdrop" id="pluginThemeBuilderModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tbModalTitle" style="max-width:680px">
+      <div class="modal-header">
+        <h2 id="tbModalTitle">🎨 Görsel Tema &amp; JSON Eklenti Oluşturucu</h2>
+        <button type="button" class="icon-btn" id="btnCloseThemeBuilder" title="Kapat (Esc)">✕</button>
+      </div>
+      <form id="themeBuilderForm" class="modal-body">
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="tbName">Tema Adı *</label>
+            <input type="text" id="tbName" class="text-input" required placeholder="Örn: Gece Ormanı, Mor Neon..." maxlength="60" />
+          </div>
+          <div class="form-group">
+            <label for="tbId">Eklenti ID (Opsiyonel)</label>
+            <input type="text" id="tbId" class="text-input" placeholder="Otomatik oluşur (örn: gece-ormani)" maxlength="44" />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="tbAuthor">Oluşturan</label>
+            <input type="text" id="tbAuthor" class="text-input" placeholder="Adın veya kullanıcı adın" maxlength="40" />
+          </div>
+          <div class="form-group">
+            <label for="tbDesc">Kısa Açıklama</label>
+            <input type="text" id="tbDesc" class="text-input" placeholder="Örn: Koyu zümrüt ve altın vurgulu sade tema" maxlength="160" />
+          </div>
+        </div>
+
+        <div class="tb-color-grid">
+          <label class="tb-color-item"><span>Ana Arka Plan</span><input type="color" id="tbBgBase" value="#090d16" /></label>
+          <label class="tb-color-item"><span>Panel / Menü</span><input type="color" id="tbBgElevated" value="#0f1624" /></label>
+          <label class="tb-color-item"><span>Kart Arka Planı</span><input type="color" id="tbBgCard" value="#141d2f" /></label>
+          <label class="tb-color-item"><span>Ana Vurgu</span><input type="color" id="tbAccent" value="#38bdf8" /></label>
+          <label class="tb-color-item"><span>İkinci Vurgu</span><input type="color" id="tbAccent2" value="#a855f7" /></label>
+          <label class="tb-color-item"><span>Metin Rengi</span><input type="color" id="tbTextMain" value="#f1f5f9" /></label>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <div class="label-with-action">
+              <label for="tbRadius">Köşe Yuvarlaklığı</label>
+              <span id="tbRadiusVal" style="font-size:12px;color:var(--text-muted)">12px</span>
+            </div>
+            <input type="range" id="tbRadius" class="range-input" min="2" max="22" step="1" value="12" />
+          </div>
+          <div class="form-group">
+            <label for="tbFont">Yazı Tipi (Opsiyonel)</label>
+            <select id="tbFont" class="select-input">
+              <option value="">Varsayılan (Segoe UI)</option>
+              <option value="'Inter', 'Segoe UI', sans-serif">Modern Sans (Inter / Segoe)</option>
+              <option value="'Georgia', 'Times New Roman', serif">Kitap / Serif (Georgia)</option>
+              <option value="'Cascadia Code', 'Consolas', monospace">Retro / Kod (Monospace)</option>
+              <option value="'Trebuchet MS', 'Segoe UI', sans-serif">Yumuşak (Trebuchet MS)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="tbWallpaperUrl">Duvar Kağıdı URL (Opsiyonel)</label>
+            <input type="text" id="tbWallpaperUrl" class="text-input text-sm" placeholder="https://... veya /api/covers/..." />
+          </div>
+          <div class="form-group">
+            <div class="label-with-action">
+              <label for="tbWallpaperOpacity">Duvar Kağıdı Opaklığı</label>
+              <span id="tbWpOpVal" style="font-size:12px;color:var(--text-muted)">%22</span>
+            </div>
+            <input type="range" id="tbWallpaperOpacity" class="range-input" min="0.05" max="0.65" step="0.01" value="0.22" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="tbCustomCss">Özel CSS (Opsiyonel — İleri Düzey)</label>
+          <textarea id="tbCustomCss" class="textarea-input" rows="3" style="font-family:monospace;font-size:12px" placeholder="/* İstersen ekstra CSS kuralları yazabilirsin, örn: .media-card:hover { transform: translateY(-6px); } */"></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn-secondary btn-sm" id="btnPreviewThemeBuilder">👁️ Canlı Önizle</button>
+            <button type="button" class="btn-ghost btn-sm" id="btnDownloadThemeJson">⬇️ JSON İndir</button>
+          </div>
+          <div class="modal-footer-right">
+            <button type="button" class="btn-ghost" id="btnCancelThemeBuilder">Vazgeç</button>
+            <button type="submit" class="btn-primary">💾 Kaydet &amp; Etkinleştir</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PLUGIN CONFIG MODAL -->
+  <div class="modal-backdrop" id="pluginConfigModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pluginConfigTitle" style="max-width:480px">
+      <div class="modal-header">
+        <h2 id="pluginConfigTitle">⚙️ Eklenti Ayarları</h2>
+        <button type="button" class="icon-btn" id="btnClosePluginConfig" title="Kapat (Esc)">✕</button>
+      </div>
+      <form id="pluginConfigForm" class="modal-body">
+        <div id="pluginConfigFields" style="display:flex;flex-direction:column;gap:12px"></div>
+        <div class="modal-footer">
+          <div class="modal-footer-right">
+            <button type="button" class="btn-ghost" id="btnCancelPluginConfig">Vazgeç</button>
+            <button type="submit" class="btn-primary">💾 Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PLUGIN REPORT / OUTPUT MODAL -->
+  <div class="modal-backdrop" id="pluginReportModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pluginReportTitle" style="max-width:620px">
+      <div class="modal-header">
+        <h2 id="pluginReportTitle">🧩 Eklenti Çıktısı</h2>
+        <button type="button" class="icon-btn" id="btnClosePluginReport" title="Kapat (Esc)">✕</button>
+      </div>
+      <div class="modal-body" id="pluginReportBody"></div>
     </div>
   </div>
 

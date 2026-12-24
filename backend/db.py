@@ -84,6 +84,7 @@ def ensure_directories() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     config.COVERS_DIR.mkdir(parents=True, exist_ok=True)
     config.GIFS_DIR.mkdir(parents=True, exist_ok=True)
+    config.PLUGINS_USER_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_db() -> sqlite3.Connection:

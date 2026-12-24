@@ -1,0 +1,46 @@
+{
+  "id": "sakura-bloom",
+  "name": "Sakura Bloom",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🌸",
+  "type": "cosmetic",
+  "exclusive_theme": true,
+  "description": "Koyu kiraz çiçeği ve pembe altın tonlarında Japon estetiği kozmetik teması + Sakura Sezon Ödülleri şablonu.",
+  "preview_colors": ["#140c18", "#23152a", "#f472b6", "#fbbf24"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#120a16",
+      "--bg-elevated": "#1b1021",
+      "--bg-card": "#23152a",
+      "--bg-card-hover": "#2d1b36",
+      "--bg-input": "#160d1c",
+      "--border": "rgba(244, 114, 182, 0.18)",
+      "--border-strong": "rgba(244, 114, 182, 0.36)",
+      "--text-main": "#fdf2f8",
+      "--text-muted": "#d6b4c9",
+      "--text-dim": "#9c7590",
+      "--accent": "#f472b6",
+      "--accent-2": "#fbbf24",
+      "--accent-glow": "rgba(244, 114, 182, 0.28)",
+      "--radius-md": "14px",
+      "--radius-lg": "18px"
+    },
+    "background_gradient": "radial-gradient(ellipse 65% 45% at 15% 0%, rgba(244, 114, 182, 0.16), transparent 60%), radial-gradient(ellipse 55% 45% at 88% 12%, rgba(251, 191, 36, 0.11), transparent 60%)"
+  },
+  "presets": {
+    "award_templates": {
+      "sakura_season": {
+        "label": "Sakura Sezon Ödülleri",
+        "items": [
+          { "icon": "🌸", "title": "Sezonun En İyi Animesi" },
+          { "icon": "🎵", "title": "En İyi Opening / Ending" },
+          { "icon": "🎨", "title": "En İyi Görsel Yönetmenlik" },
+          { "icon": "💫", "title": "En Unutulmaz Karakter" },
+          { "icon": "😭", "title": "En Duygusal Sahne" }
+        ]
+      }
+    }
+  },
+  "custom_css": ".sidebar { background: rgba(20, 10, 26, 0.94) !important; }\n.media-card:hover { box-shadow: 0 12px 30px rgba(244, 114, 182, 0.22); }"
+}

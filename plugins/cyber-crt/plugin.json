@@ -1,0 +1,46 @@
+{
+  "id": "cyber-crt",
+  "name": "Cyber Neon & Retro CRT",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🕹️",
+  "type": "cosmetic",
+  "exclusive_theme": true,
+  "description": "Elektrik camgöbeği, neon pembe ve keskin retro köşelerle Cyberpunk/CRT görünümü + Retro & Indie Ödülleri şablonu.",
+  "preview_colors": ["#05070f", "#0d1326", "#00f5d4", "#ff2e97"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#05070f",
+      "--bg-elevated": "#0a0f1f",
+      "--bg-card": "#0e152b",
+      "--bg-card-hover": "#151f3d",
+      "--bg-input": "#070b17",
+      "--border": "rgba(0, 245, 212, 0.18)",
+      "--border-strong": "rgba(0, 245, 212, 0.42)",
+      "--text-main": "#e6fffa",
+      "--text-muted": "#8ab4c9",
+      "--text-dim": "#52718a",
+      "--accent": "#00f5d4",
+      "--accent-2": "#ff2e97",
+      "--accent-glow": "rgba(0, 245, 212, 0.26)",
+      "--radius-sm": "4px",
+      "--radius-md": "6px",
+      "--radius-lg": "8px"
+    },
+    "background_gradient": "radial-gradient(ellipse 65% 40% at 15% 0%, rgba(0, 245, 212, 0.13), transparent 60%), radial-gradient(ellipse 50% 45% at 90% 10%, rgba(255, 46, 151, 0.13), transparent 60%)"
+  },
+  "presets": {
+    "award_templates": {
+      "retro_indie": {
+        "label": "Retro & Indie Ödülleri",
+        "items": [
+          { "icon": "🕹️", "title": "Yılın Retro / Pixel Art Oyunu" },
+          { "icon": "⚡", "title": "En Bağımlılık Yapan Oynanış" },
+          { "icon": "🎧", "title": "En İyi Synthwave / Chiptune Müzik" },
+          { "icon": "💎", "title": "En İyi Bağımsız Keşif" }
+        ]
+      }
+    }
+  },
+  "custom_css": ".sidebar { background: rgba(6, 10, 22, 0.96) !important; }\n.brand-title, .kpi-value { font-family: 'Cascadia Code', 'Consolas', monospace; }\n.media-card:hover { border-color: rgba(0, 245, 212, 0.55) !important; box-shadow: 0 0 22px rgba(0, 245, 212, 0.18); }"
+}

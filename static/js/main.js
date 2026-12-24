@@ -15,6 +15,7 @@ import { loadAndRenderTierList, hideQuickTierPopover, bindTierListEvents } from 
 import { loadAndRenderAwards, closeAwardModal, bindAwardsEvents } from "./awards.js";
 import { loadAndRenderCalendar, closeCalendarEventModal, bindCalendarEvents } from "./calendar.js";
 import { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
+import { initPluginsRuntime, loadPluginsManager, bindPluginEvents, closeThemeBuilderModal, closePluginConfigModal, closePluginReportModal } from "./plugins.js";
 
 async function loadEntries() {
   const data = await api("/api/entries");
@@ -157,6 +158,7 @@ function renderCurrentView() {
   else if (state.currentView === "settings") {
     renderSearchEnginesSettings();
     loadMalSyncStatus();
+    loadPluginsManager();
     loadEpisodeSettings();
     loadCoverSettingsAndAudit();
     loadBrowserSettings();
@@ -221,6 +223,9 @@ function bindCoreEvents() {
       closeGifModal();
       closeEpisodesModal();
       closeAwardModal();
+      closeThemeBuilderModal();
+      closePluginConfigModal();
+      closePluginReportModal();
       hideQuickTierPopover();
       hideSearchPopover();
     }
@@ -356,8 +361,10 @@ async function init() {
   bindYoutubeEvents();
   bindGifEvents();
   bindSettingsEvents();
+  bindPluginEvents();
 
   try {
+    await initPluginsRuntime();
     await loadSearchEngines();
     await loadGifs();
     await loadEntries();
