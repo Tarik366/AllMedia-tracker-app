@@ -564,284 +564,385 @@
 
       <!-- VIEW: SETTINGS & BACKUP -->
       <section class="view" id="view-settings">
-        <div class="panel search-engines-panel">
-          <div class="panel-header">
-            <div>
-              <h2>🔎 Kategoriye Özel Arama Motorları</h2>
-              <p class="panel-sub">Her kategori için kendi arama URL şablonlarını ekle. Kayıt adı yerine <code>%s</code> yaz (örn: <code>https://mangadex.org/titles?q=%s</code>).</p>
-            </div>
-            <button type="button" class="btn-ghost btn-sm" id="btnResetSearchEngines">↺ Bu Kategoriyi Varsayılana Döndür</button>
-          </div>
+        <div class="settings-shell">
+          <!-- Left Category Sidebar -->
+          <aside class="settings-nav" id="settingsNav" aria-label="Ayar Kategorileri">
+            <div class="settings-nav-label">Kategoriler</div>
+            <button type="button" class="settings-nav-btn active" data-settings-tab="mal">
+              <span class="snav-icon">🌸</span>
+              <span class="snav-text">
+                <strong>MyAnimeList</strong>
+                <small>Bağlantı, eşitleme &amp; XML</small>
+              </span>
+              <span class="snav-dot" id="navDotMal" title="MAL bağlantı durumu"></span>
+            </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="media">
+              <span class="snav-icon">🖼️</span>
+              <span class="snav-text">
+                <strong>Medya &amp; Kapaklar</strong>
+                <small>Kapaklar, tarihler &amp; bölümler</small>
+              </span>
+              <span class="snav-badge" id="navBadgeMedia" style="display:none">0</span>
+            </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="search">
+              <span class="snav-icon">🔎</span>
+              <span class="snav-text">
+                <strong>Arama Motorları</strong>
+                <small>Kategoriye özel arama linkleri</small>
+              </span>
+            </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="app">
+              <span class="snav-icon">🖥️</span>
+              <span class="snav-text">
+                <strong>Tarayıcı &amp; Uygulama</strong>
+                <small>Pencere modu, tarayıcı &amp; widget</small>
+              </span>
+            </button>
+            <button type="button" class="settings-nav-btn" data-settings-tab="data">
+              <span class="snav-icon">💾</span>
+              <span class="snav-text">
+                <strong>Yedekleme &amp; Veri</strong>
+                <small>JSON/CSV yedek &amp; geri yükleme</small>
+              </span>
+            </button>
+          </aside>
 
-          <div class="se-cat-tabs" id="seCatTabs">
-            <button type="button" class="pill active" data-se-cat="game">🎮 Oyunlar</button>
-            <button type="button" class="pill" data-se-cat="movie">🎬 Filmler</button>
-            <button type="button" class="pill" data-se-cat="series">📺 Diziler</button>
-            <button type="button" class="pill" data-se-cat="anime">🌸 Animeler</button>
-            <button type="button" class="pill" data-se-cat="manga">🗯️ Mangalar</button>
-            <button type="button" class="pill" data-se-cat="book">📚 Kitaplar</button>
-          </div>
+          <!-- Right Settings Content Stage -->
+          <div class="settings-stage">
 
-          <div class="se-list" id="seList"></div>
-
-          <form class="se-add-form" id="seAddForm">
-            <input type="text" id="seNewName" class="text-input" placeholder="Site adı (örn: MangaDex)" maxlength="60" />
-            <input type="text" id="seNewUrl" class="text-input grow" placeholder="URL şablonu (örn: https://mangadex.org/titles?q=%s)" required />
-            <button type="submit" class="btn-primary btn-sm">+ Ekle</button>
-          </form>
-        </div>
-
-        <div class="panel mal-sync-panel">
-          <div class="panel-header">
-            <div>
-              <h2>🌸 MyAnimeList Senkronizasyon &amp; Aktarım</h2>
-              <p class="panel-sub">Resmi <strong>MAL API v2</strong> (Client ID + opsiyonel OAuth2 2 yönlü senkronizasyon) veya API Key'siz hızlı çekim &amp; <code>.xml.gz</code> aktarım — hepsi bir arada.</p>
-            </div>
-            <div class="mal-meta-pill" id="malStatusBadge">Hazır</div>
-          </div>
-
-          <!-- Official MAL API v2 & Mihon-Style 1-Click OAuth2 Card -->
-          <div class="mal-api-box">
-            <div class="mal-api-head">
-              <h3>🔗 Resmi MyAnimeList Bağlantısı <small style="color:var(--text-dim);font-weight:500">(Mihon Tarzı · API v2)</small></h3>
-              <span class="mal-api-mode-tag" id="malApiModeTag">Hazır</span>
-            </div>
-            <p class="panel-sub" style="margin-bottom:10px">Tek tıkla MyAnimeList hesabını bağla; <strong>yalnızca Anime ve Manga</strong> kayıtlarını anında eşitle (Bölüm Isı Haritası yerel kalır, anahtarlar yedeklerde gizlenir).</p>
-
-            <!-- Primary Mihon-style 1-Click Action Bar -->
-            <div class="mal-mihon-bar" id="malMihonHeroRow">
-              <div class="mal-mihon-primary">
-                <span class="mal-connected-chip" id="malConnectedAccountChip" style="display:none"></span>
-                <button type="button" class="btn-primary btn-sm" id="btnMalOauthConnect" title="Normal tarayıcında doğrudan MyAnimeList izin (Allow) ekranını açıp tek tıkla bağlan">🔗 MyAnimeList ile Bağlan</button>
-                <button type="button" class="btn-ghost btn-sm" id="btnMalOpenLogin" title="Tarayıcıda MAL oturumun kapalıysa önce buradan giriş yap (reCAPTCHA şifre döngüsünü önler)">① Önce MAL'da Oturum Aç</button>
-                <button type="button" class="btn-primary btn-sm" id="btnMalSyncAll" style="display:none" title="Yerelde değişen Anime/Manga kayıtlarını gönder ve güncel MAL listeni tek tıkla çek">🔄 MAL ile Eşitle</button>
-                <button type="button" class="btn-secondary btn-sm" id="btnMalPushAll" style="display:none" title="Tüm bağlı Anime ve Manga kayıtlarını MyAnimeList'e gönder">⬆️ Tümünü MAL'a Gönder</button>
-              </div>
-              <div class="mal-mihon-secondary">
-                <button type="button" class="btn-danger-outline btn-xs" id="btnMalOauthDisconnect" style="display:none">Bağlantıyı Kes</button>
-              </div>
-            </div>
-
-            <!-- Setup Hint (only visible while neither built-in nor custom Client ID is set) -->
-            <div class="mal-setup-hint" id="malSetupHintBox" style="display:none">
-              <div class="mal-setup-hint-text">
-                <strong>💡 Tek Seferlik Client ID Kurulumu:</strong> Ortak tek-tık bağlantı için
-                <a href="#" id="linkOpenMalApiConsoleHint">MAL API Konsolunda</a>
-                <code>App Type: other</code> ve <code>App Redirect URL: http://127.0.0.1:47829/callback</code> ile uygulama oluşturup
-                Client ID'yi <code>backend/config.py</code> (<code>MAL_DEFAULT_PUBLIC_CLIENT_ID</code>) satırına veya aşağıdaki
-                <strong>Gelişmiş API Ayarları</strong> kutusuna yapıştır (Client Secret gerekmez!).
-              </div>
-              <button type="button" class="btn-ghost btn-xs" id="btnCopyMalFixedRedirectHint" title="Sabit Redirect URL'yi kopyala">📋 Redirect URL Kopyala</button>
-            </div>
-
-            <!-- Sync Behavior Toggles -->
-            <div class="mal-api-opts">
-              <label class="w-inline-check" id="malTwoWayLabel" title="OAuth2 bağlıyken Anime/Manga kartında durum, bölüm veya puan değişince anında MAL'a gönderir"><input type="checkbox" id="malApiTwoWay" disabled /> <span>⚡ Anime &amp; Manga düzenlemelerini anında MAL'a gönder <small style="color:var(--text-dim)">(OAuth2)</small></span></label>
-              <label class="w-inline-check"><input type="checkbox" id="malApiIncSynopsis" checked /> <span>📖 Hikaye özetlerini (synopsis) çek</span></label>
-              <label class="w-inline-check"><input type="checkbox" id="malApiAutoStart" /> <span>🔄 Açılışta otomatik eşitle</span></label>
-            </div>
-
-            <!-- Collapsible Advanced Settings & Diagnostics -->
-            <details class="mal-advanced-details" id="malAdvancedDetails">
-              <summary class="mal-advanced-summary">⚙️ Gelişmiş API Ayarları &amp; Teşhis (Özel Client ID / Redirect URI)</summary>
-              <div class="mal-advanced-body">
-                <div class="mal-api-inputs">
-                  <input type="password" id="malApiClientId" class="text-input text-sm grow" placeholder="Özel MAL Client ID (Opsiyonel — boşsa ortak uygulama kullanılır)..." autocomplete="off" />
-                  <input type="password" id="malApiClientSecret" class="text-input text-sm grow" placeholder="Client Secret (Opsiyonel — 'Other' app ise boş bırak)..." autocomplete="off" />
-                  <button type="button" class="btn-primary btn-sm" id="btnSaveMalApi">💾 Kaydet</button>
-                  <button type="button" class="btn-secondary btn-sm" id="btnTestMalApi" title="Client ID ve OAuth2 bağlantısını MAL sunucusunda test et">🧪 Test Et</button>
-                  <button type="button" class="btn-ghost btn-sm" id="btnClearMalSecret" title="Yalnızca Client Secret değerini sil ('Other' MAL uygulaması için)" style="display:none">🔓 Secret Sil</button>
-                  <button type="button" class="btn-ghost btn-sm" id="btnClearMalApi" title="Kayıtlı özel MAL API anahtarlarını ve oturumu temizle" style="display:none">🗑️ Temizle</button>
-                  <button type="button" class="btn-ghost btn-sm" id="btnOpenMalApiConsole">MAL API Konsolu ↗</button>
+            <!-- PANE 1: MYANIMELIST -->
+            <div class="settings-pane active" id="settings-pane-mal" data-settings-pane="mal">
+              <div class="settings-pane-head">
+                <div>
+                  <h2>🌸 MyAnimeList Senkronizasyon &amp; Aktarım</h2>
+                  <p class="panel-sub">Resmi MAL API v2 bağlantısı, hızlı kullanıcı adı çekimi ve XML içe/dışa aktarım</p>
                 </div>
-                <div class="mal-oauth-bar">
-                  <div class="mal-oauth-redirect">
-                    <span>Sabit Redirect URI:</span>
-                    <input type="text" id="malRedirectUriInput" class="text-input text-sm" style="min-width:300px;max-width:420px;font-family:monospace;font-size:11px" value="http://127.0.0.1:47829/callback" title="MAL API Konsolundaki 'App Redirect URL' ile birebir aynı olmalıdır" />
-                    <button type="button" class="btn-ghost btn-xs" id="btnCopyMalRedirect" title="Redirect URI kopyala">📋</button>
-                    <button type="button" class="btn-secondary btn-xs" id="btnResetMalRedirect" style="display:none" title="Varsayılan sabit OAuth portuna (127.0.0.1:47829/callback) sıfırla">🔄 Sabit Porta Sıfırla</button>
+                <div class="mal-meta-pill" id="malStatusBadge">Hazır</div>
+              </div>
+
+              <div class="panel mal-sync-panel">
+                <!-- Official MAL API v2 & Mihon-Style 1-Click OAuth2 Card -->
+                <div class="mal-api-box">
+                  <div class="mal-api-head">
+                    <h3>🔗 Resmi MyAnimeList Bağlantısı <small style="color:var(--text-dim);font-weight:500">(Mihon Tarzı · API v2)</small></h3>
+                    <span class="mal-api-mode-tag" id="malApiModeTag">Hazır</span>
                   </div>
-                  <div class="mal-oauth-actions">
-                    <button type="button" class="btn-secondary btn-xs" id="btnMalDiagnose" title="reCAPTCHA erişimi, Cloudflare, sabit OAuth portu ve son denemeyi teşhis et">🩺 Giriş &amp; reCAPTCHA Teşhisi</button>
+                  <p class="panel-sub" style="margin-bottom:10px">Tek tıkla hesabını bağla; <strong>yalnızca Anime ve Manga</strong> kayıtlarını anında eşitle (Bölüm Isı Haritası yerel kalır, anahtarlar yedeklerde gizlenir).</p>
+
+                  <!-- Primary Mihon-style 1-Click Action Bar -->
+                  <div class="mal-mihon-bar" id="malMihonHeroRow">
+                    <div class="mal-mihon-primary">
+                      <span class="mal-connected-chip" id="malConnectedAccountChip" style="display:none"></span>
+                      <button type="button" class="btn-primary btn-sm" id="btnMalOauthConnect" title="Normal tarayıcında doğrudan MyAnimeList izin (Allow) ekranını açıp tek tıkla bağlan">🔗 MyAnimeList ile Bağlan</button>
+                      <button type="button" class="btn-ghost btn-sm" id="btnMalOpenLogin" title="Tarayıcıda MAL oturumun kapalıysa önce buradan giriş yap (reCAPTCHA şifre döngüsünü önler)">① Önce MAL'da Oturum Aç</button>
+                      <button type="button" class="btn-primary btn-sm" id="btnMalSyncAll" style="display:none" title="Yerelde değişen Anime/Manga kayıtlarını gönder ve güncel MAL listeni tek tıkla çek">🔄 MAL ile Eşitle</button>
+                      <button type="button" class="btn-secondary btn-sm" id="btnMalPushAll" style="display:none" title="Tüm bağlı Anime ve Manga kayıtlarını MyAnimeList'e gönder">⬆️ Tümünü MAL'a Gönder</button>
+                    </div>
+                    <div class="mal-mihon-secondary">
+                      <button type="button" class="btn-danger-outline btn-xs" id="btnMalOauthDisconnect" style="display:none">Bağlantıyı Kes</button>
+                    </div>
+                  </div>
+
+                  <!-- Setup Hint (only visible while neither built-in nor custom Client ID is set) -->
+                  <div class="mal-setup-hint" id="malSetupHintBox" style="display:none">
+                    <div class="mal-setup-hint-text">
+                      <strong>💡 Tek Seferlik Client ID Kurulumu:</strong> Ortak tek-tık bağlantı için
+                      <a href="#" id="linkOpenMalApiConsoleHint">MAL API Konsolunda</a>
+                      <code>App Type: other</code> ve <code>App Redirect URL: http://127.0.0.1:47829/callback</code> ile uygulama oluşturup
+                      Client ID'yi <code>backend/config.py</code> (<code>MAL_DEFAULT_PUBLIC_CLIENT_ID</code>) satırına veya aşağıdaki
+                      <strong>Gelişmiş API Ayarları</strong> kutusuna yapıştır (Client Secret gerekmez!).
+                    </div>
+                    <button type="button" class="btn-ghost btn-xs" id="btnCopyMalFixedRedirectHint" title="Sabit Redirect URL'yi kopyala">📋 Redirect URL Kopyala</button>
+                  </div>
+
+                  <!-- Sync Behavior Toggles -->
+                  <div class="mal-api-opts">
+                    <label class="w-inline-check" id="malTwoWayLabel" title="OAuth2 bağlıyken Anime/Manga kartında durum, bölüm veya puan değişince anında MAL'a gönderir"><input type="checkbox" id="malApiTwoWay" disabled /> <span>⚡ Anime &amp; Manga düzenlemelerini anında MAL'a gönder <small style="color:var(--text-dim)">(OAuth2)</small></span></label>
+                    <label class="w-inline-check"><input type="checkbox" id="malApiIncSynopsis" checked /> <span>📖 Hikaye özetlerini çek</span></label>
+                    <label class="w-inline-check"><input type="checkbox" id="malApiAutoStart" /> <span>🔄 Açılışta otomatik eşitle</span></label>
+                  </div>
+
+                  <!-- Collapsible Advanced Settings & Diagnostics -->
+                  <details class="mal-advanced-details" id="malAdvancedDetails">
+                    <summary class="mal-advanced-summary">⚙️ Gelişmiş API Ayarları &amp; Teşhis (Özel Client ID / Redirect URI)</summary>
+                    <div class="mal-advanced-body">
+                      <div class="mal-api-inputs">
+                        <input type="password" id="malApiClientId" class="text-input text-sm grow" placeholder="Özel MAL Client ID (Opsiyonel — boşsa ortak uygulama kullanılır)..." autocomplete="off" />
+                        <input type="password" id="malApiClientSecret" class="text-input text-sm grow" placeholder="Client Secret (Opsiyonel — 'Other' app ise boş bırak)..." autocomplete="off" />
+                        <button type="button" class="btn-primary btn-sm" id="btnSaveMalApi">💾 Kaydet</button>
+                        <button type="button" class="btn-secondary btn-sm" id="btnTestMalApi" title="Client ID ve OAuth2 bağlantısını MAL sunucusunda test et">🧪 Test Et</button>
+                        <button type="button" class="btn-ghost btn-sm" id="btnClearMalSecret" title="Yalnızca Client Secret değerini sil ('Other' MAL uygulaması için)" style="display:none">🔓 Secret Sil</button>
+                        <button type="button" class="btn-ghost btn-sm" id="btnClearMalApi" title="Kayıtlı özel MAL API anahtarlarını ve oturumu temizle" style="display:none">🗑️ Temizle</button>
+                        <button type="button" class="btn-ghost btn-sm" id="btnOpenMalApiConsole">MAL API Konsolu ↗</button>
+                      </div>
+                      <div class="mal-oauth-bar">
+                        <div class="mal-oauth-redirect">
+                          <span>Sabit Redirect URI:</span>
+                          <input type="text" id="malRedirectUriInput" class="text-input text-sm" style="min-width:260px;max-width:400px;font-family:monospace;font-size:11px" value="http://127.0.0.1:47829/callback" title="MAL API Konsolundaki 'App Redirect URL' ile birebir aynı olmalıdır" />
+                          <button type="button" class="btn-ghost btn-xs" id="btnCopyMalRedirect" title="Redirect URI kopyala">📋</button>
+                          <button type="button" class="btn-secondary btn-xs" id="btnResetMalRedirect" style="display:none" title="Varsayılan sabit OAuth portuna (127.0.0.1:47829/callback) sıfırla">🔄 Sabit Porta Sıfırla</button>
+                        </div>
+                        <div class="mal-oauth-actions">
+                          <button type="button" class="btn-secondary btn-xs" id="btnMalDiagnose" title="reCAPTCHA erişimi, Cloudflare, sabit OAuth portu ve son denemeyi teşhis et">🩺 Giriş &amp; reCAPTCHA Teşhisi</button>
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+                  <div id="malDiagPanel" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.2);font-size:12.5px;line-height:1.5"></div>
+                </div>
+
+                <div class="mal-sync-grid">
+                  <!-- Method 1: API v2 or Public Username -->
+                  <div class="mal-card">
+                    <h3>👤 Kullanıcı Adıyla Çek <small id="malPullEngineHint" style="color:var(--text-dim);font-weight:500">(API v2 / Public)</small></h3>
+                    <p class="panel-sub">Kullanıcı adını yazıp tüm Anime/Manga listeni tek tıkla içeri aktar.</p>
+                    <form id="malUsernameForm" class="mal-form">
+                      <input type="text" id="malUsernameInput" class="text-input" placeholder="MAL Kullanıcı Adı (OAuth2 bağlıysa boş bırakabilirsin)" autocomplete="off" />
+                      <div class="mal-checks">
+                        <label class="w-inline-check"><input type="checkbox" id="malIncAnime" checked /> <span>🌸 Anime</span></label>
+                        <label class="w-inline-check"><input type="checkbox" id="malIncManga" checked /> <span>🗯️ Manga</span></label>
+                        <select id="malSyncMode" class="select-input text-sm" title="Tekrar aktarım davranışı">
+                          <option value="smart">Akıllı Eşitle (Güncelle + Ekle)</option>
+                          <option value="add_only">Sadece Yenileri Ekle</option>
+                        </select>
+                      </div>
+                      <button type="submit" class="btn-primary btn-sm" id="btnMalSyncUser">🔄 MAL'dan Senkronize Et</button>
+                    </form>
+                  </div>
+
+                  <!-- Method 2: Official XML / .xml.gz Import & OAuth-Free XML Export -->
+                  <div class="mal-card">
+                    <h3>📄 MAL XML İçe / Dışa Aktarım</h3>
+                    <p class="panel-sub"><code>.xml</code> / <code>.xml.gz</code> yükle veya OAuth'suz yedek olarak resmi MAL import XML'i indir.</p>
+                    <div class="mal-xml-actions">
+                      <label class="btn-secondary btn-sm file-btn" id="lblMalXmlUpload">
+                        📂 .xml / .xml.gz Yükle
+                        <input type="file" id="inputMalXml" accept=".xml,.gz,.xml.gz" hidden />
+                      </label>
+                      <button type="button" class="btn-ghost btn-sm" id="btnOpenMalExportPage">MAL Export ↗</button>
+                    </div>
+                    <div class="mal-xml-actions" style="margin-top:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.14)">
+                      <button type="button" class="btn-secondary btn-xs" id="btnMalExportXmlAnime" title="MAL bağlı animelerini resmi MAL import XML olarak indir">⬇️ Anime XML İndir</button>
+                      <button type="button" class="btn-secondary btn-xs" id="btnMalExportXmlManga" title="MAL bağlı mangalarını resmi MAL import XML olarak indir">⬇️ Manga XML İndir</button>
+                      <button type="button" class="btn-ghost btn-xs" id="btnOpenMalImportPage" title="İndirdiğin XML dosyasını MyAnimeList'e yükle">MAL Import ↗</button>
+                    </div>
+                    <div class="mal-cover-fill-bar" id="malCoverFillBar" style="display:none">
+                      <span id="malMissingCoverText">0 MAL kaydında kapak eksik</span>
+                      <button type="button" class="btn-secondary btn-xs" id="btnMalFillCovers">🖼️ Eksik Kapakları Çek</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mal-result-banner" id="malResultBanner" style="display:none"></div>
+              </div>
+            </div>
+
+            <!-- PANE 2: MEDIA, COVERS, DATES & EPISODES -->
+            <div class="settings-pane" id="settings-pane-media" data-settings-pane="media">
+              <div class="settings-pane-head">
+                <div>
+                  <h2>🖼️ Medya, Kapaklar &amp; Bölüm Detayları</h2>
+                  <p class="panel-sub">Dikey afiş motoru, toplu çıkış tarihi tamamlama ve dizi/anime bölüm ayarları</p>
+                </div>
+              </div>
+
+              <div class="settings-stack">
+                <div class="panel settings-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3>🖼️ Dikey Kapak Motoru &amp; SteamGridDB</h3>
+                      <p class="panel-sub">Yatay veya eksik kapakları dikey afişlere yükselt; istersen 600×900 oyun afişleri için ücretsiz SteamGridDB anahtarı ekle.</p>
+                    </div>
+                  </div>
+                  <div class="settings-status-strip" id="coverAuditText">Kapaklar taranıyor...</div>
+                  <div class="settings-actions" style="margin-top:0;margin-bottom:10px">
+                    <button type="button" class="btn-primary btn-sm" id="btnUpgradeVerticalCovers">🖼️ Yatay / Eksik Kapakları Dikeye Yükselt</button>
+                  </div>
+                  <div class="mal-result-banner" id="coverUpgradeResult" style="display:none;margin-bottom:10px"></div>
+                  <div class="ep-tmdb-row">
+                    <input type="password" id="setSgdbKey" class="text-input text-sm grow" placeholder="Opsiyonel SteamGridDB API Key (yedeklerde gizlenir)..." autocomplete="off" />
+                    <button type="button" class="btn-secondary btn-sm" id="btnSaveCoverSettings">💾 Kaydet</button>
+                    <button type="button" class="btn-ghost btn-sm" id="btnOpenSgdbPage">SteamGridDB ↗</button>
+                  </div>
+                </div>
+
+                <div class="settings-grid-2">
+                  <div class="panel settings-card">
+                    <h3>📅 Eksik Çıkış Tarihlerini Toplu Çek</h3>
+                    <p class="panel-sub">Arşivindeki tüm yapımların genel çıkış tarihlerini internetten tek tıkla tamamla.</p>
+                    <div class="settings-status-strip" id="missingReleaseDatesText">Kontrol ediliyor...</div>
+                    <div class="settings-actions" style="margin-top:0">
+                      <button type="button" class="btn-primary btn-sm" id="btnBulkFillReleaseDates">🌐 Eksik Çıkış Tarihlerini Çek</button>
+                    </div>
+                    <div class="mal-result-banner" id="bulkReleaseResult" style="display:none;margin-top:10px"></div>
+                  </div>
+
+                  <div class="panel settings-card">
+                    <h3>📊 Bölüm Detayları &amp; Opsiyonel TMDB</h3>
+                    <p class="panel-sub">Diziler ve Animeler için bölüm çekerken indirilecek alanları ve opsiyonel TMDB dilini seç.</p>
+                    <div class="ep-settings-checks">
+                      <label class="w-inline-check"><input type="checkbox" id="setEpTitles" checked /> <span>Bölüm isimleri</span></label>
+                      <label class="w-inline-check"><input type="checkbox" id="setEpDates" checked /> <span>Tarih &amp; süre</span></label>
+                      <label class="w-inline-check"><input type="checkbox" id="setEpFiller" checked /> <span>Filler / Recap</span></label>
+                    </div>
+                    <div class="ep-tmdb-row">
+                      <input type="password" id="setTmdbKey" class="text-input text-sm grow" placeholder="Opsiyonel TMDB API Key..." autocomplete="off" />
+                      <select id="setTmdbLang" class="select-input text-sm" title="TMDB Dili">
+                        <option value="tr-TR">🇹🇷 Türkçe</option>
+                        <option value="en-US">🇬🇧 İngilizce</option>
+                        <option value="ja-JP">🇯🇵 Japonca</option>
+                      </select>
+                    </div>
+                    <div class="settings-actions">
+                      <button type="button" class="btn-primary btn-sm" id="btnSaveEpSettings">💾 Kaydet</button>
+                      <button type="button" class="btn-ghost btn-sm" id="btnOpenTmdbPage">TMDB Key ↗</button>
+                    </div>
                   </div>
                 </div>
               </div>
-            </details>
-            <div id="malDiagPanel" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.2);font-size:12.5px;line-height:1.5"></div>
-          </div>
+            </div>
 
-          <div class="mal-sync-grid">
-            <!-- Method 1: API v2 or Public Username -->
-            <div class="mal-card">
-              <h3>👤 Kullanıcı Adıyla Çek <small id="malPullEngineHint" style="color:var(--text-dim);font-weight:500">(Client ID varsa API v2, yoksa API'siz)</small></h3>
-              <p class="panel-sub">Client ID veya OAuth2 bağlıysa resmi MAL API v2'den, değilse herkese açık listeden tüm Anime/Manga kayıtlarını çeker.</p>
-              <form id="malUsernameForm" class="mal-form">
-                <input type="text" id="malUsernameInput" class="text-input" placeholder="MAL Kullanıcı Adı (OAuth2 bağlıysa boş bırakabilirsin)" autocomplete="off" />
-                <div class="mal-checks">
-                  <label class="w-inline-check"><input type="checkbox" id="malIncAnime" checked /> <span>🌸 Anime</span></label>
-                  <label class="w-inline-check"><input type="checkbox" id="malIncManga" checked /> <span>🗯️ Manga</span></label>
-                  <select id="malSyncMode" class="select-input text-sm" title="Tekrar aktarım davranışı">
-                    <option value="smart">Akıllı Senkronize (Güncelle + Ekle)</option>
-                    <option value="add_only">Sadece Yenileri Ekle</option>
-                  </select>
+            <!-- PANE 3: CUSTOM SEARCH ENGINES -->
+            <div class="settings-pane" id="settings-pane-search" data-settings-pane="search">
+              <div class="settings-pane-head">
+                <div>
+                  <h2>🔎 Kategoriye Özel Arama Motorları</h2>
+                  <p class="panel-sub">Her kategori için kendi arama URL şablonlarını yönet — kayıt adı yerine <code>%s</code> yaz (örn. <code>https://mangadex.org/titles?q=%s</code>)</p>
                 </div>
-                <button type="submit" class="btn-primary btn-sm" id="btnMalSyncUser">🔄 MAL'dan Senkronize Et</button>
-              </form>
-            </div>
+                <button type="button" class="btn-ghost btn-sm" id="btnResetSearchEngines">↺ Varsayılana Döndür</button>
+              </div>
 
-            <!-- Method 2: Official XML / .xml.gz Import & OAuth-Free XML Export -->
-            <div class="mal-card">
-              <h3>📄 MAL XML İçe / Dışa Aktarım (<code>.xml</code> / <code>.xml.gz</code>)</h3>
-              <p class="panel-sub"><strong>İçe Aktar:</strong> MAL'dan indirdiğin export dosyasını yükle. <strong>Dışa Aktar (OAuth'suz B Planı):</strong> OAuth2 çalışmasa bile buradan resmi MAL XML indirip <code>myanimelist.net/import.php</code>'ye yükleyebilirsin.</p>
-              <div class="mal-xml-actions">
-                <label class="btn-secondary btn-sm file-btn" id="lblMalXmlUpload">
-                  📂 .xml / .xml.gz Yükle
-                  <input type="file" id="inputMalXml" accept=".xml,.gz,.xml.gz" hidden />
-                </label>
-                <button type="button" class="btn-ghost btn-sm" id="btnOpenMalExportPage">MAL Export ↗</button>
-              </div>
-              <div class="mal-xml-actions" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.14)">
-                <button type="button" class="btn-secondary btn-xs" id="btnMalExportXmlAnime" title="MAL bağlı animelerini resmi MAL import XML olarak indir">⬇️ Anime MAL XML İndir</button>
-                <button type="button" class="btn-secondary btn-xs" id="btnMalExportXmlManga" title="MAL bağlı mangalarını resmi MAL import XML olarak indir">⬇️ Manga MAL XML İndir</button>
-                <button type="button" class="btn-ghost btn-xs" id="btnOpenMalImportPage" title="İndirdiğin XML dosyasını MyAnimeList'e yükle">MAL Import ↗</button>
-              </div>
-              <div class="mal-cover-fill-bar" id="malCoverFillBar" style="display:none">
-                <span id="malMissingCoverText">0 MAL kaydında kapak eksik</span>
-                <button type="button" class="btn-secondary btn-xs" id="btnMalFillCovers">🖼️ Eksik Kapakları Çek</button>
+              <div class="panel search-engines-panel">
+                <div class="se-cat-tabs" id="seCatTabs">
+                  <button type="button" class="pill active" data-se-cat="game">🎮 Oyunlar</button>
+                  <button type="button" class="pill" data-se-cat="movie">🎬 Filmler</button>
+                  <button type="button" class="pill" data-se-cat="series">📺 Diziler</button>
+                  <button type="button" class="pill" data-se-cat="anime">🌸 Animeler</button>
+                  <button type="button" class="pill" data-se-cat="manga">🗯️ Mangalar</button>
+                  <button type="button" class="pill" data-se-cat="book">📚 Kitaplar</button>
+                </div>
+
+                <div class="se-list" id="seList"></div>
+
+                <form class="se-add-form" id="seAddForm">
+                  <input type="text" id="seNewName" class="text-input" placeholder="Site adı (örn: MangaDex)" maxlength="60" />
+                  <input type="text" id="seNewUrl" class="text-input grow" placeholder="URL şablonu (örn: https://mangadex.org/titles?q=%s)" required />
+                  <button type="submit" class="btn-primary btn-sm">+ Ekle</button>
+                </form>
               </div>
             </div>
-          </div>
 
-          <div class="mal-result-banner" id="malResultBanner" style="display:none"></div>
-        </div>
+            <!-- PANE 4: BROWSER, WINDOW & APP CONTROL -->
+            <div class="settings-pane" id="settings-pane-app" data-settings-pane="app">
+              <div class="settings-pane-head">
+                <div>
+                  <h2>🖥️ Tarayıcı, Pencere &amp; Uygulama Kontrolü</h2>
+                  <p class="panel-sub">Masaüstü pencere motoru, tercih edilen tarayıcılar, widget ve yerel sunucu kontrolü</p>
+                </div>
+              </div>
 
-        <div class="settings-grid">
-          <div class="panel">
-            <h2>📊 Bölüm Detayları &amp; Opsiyonel TMDB</h2>
-            <p class="panel-sub">Diziler ve Animeler için bölüm çekerken nelerin indirileceğini seç. İstersen ücretsiz bir <strong>TMDB API Key</strong> ekleyip Türkçe bölüm isimleri çekebilirsin (tamamen opsiyonel).</p>
-            <div class="ep-settings-checks">
-              <label class="w-inline-check"><input type="checkbox" id="setEpTitles" checked /> <span>Bölüm isimleri</span></label>
-              <label class="w-inline-check"><input type="checkbox" id="setEpDates" checked /> <span>Yayın tarihi &amp; süre (dk)</span></label>
-              <label class="w-inline-check"><input type="checkbox" id="setEpFiller" checked /> <span>Anime Filler / Recap</span></label>
-            </div>
-            <div class="ep-tmdb-row">
-              <input type="password" id="setTmdbKey" class="text-input text-sm grow" placeholder="Opsiyonel TMDB API Key / Read Token..." autocomplete="off" />
-              <select id="setTmdbLang" class="select-input text-sm" title="TMDB Dili">
-                <option value="tr-TR">🇹🇷 Türkçe (tr-TR)</option>
-                <option value="en-US">🇬🇧 İngilizce (en-US)</option>
-                <option value="ja-JP">🇯🇵 Japonca (ja-JP)</option>
-              </select>
-            </div>
-            <div class="settings-actions">
-              <button type="button" class="btn-primary btn-sm" id="btnSaveEpSettings">💾 Bölüm Ayarlarını Kaydet</button>
-              <button type="button" class="btn-ghost btn-sm" id="btnOpenTmdbPage">TMDB API Key Sayfası ↗</button>
-            </div>
-          </div>
+              <div class="settings-stack">
+                <div class="panel settings-card">
+                  <h3>🌐 Tarayıcı &amp; Pencere Tercihleri</h3>
+                  <p class="panel-sub">Zen Browser, Firefox, Chrome, Edge, Brave, Opera, Vivaldi, Arc ve dahili WebView2 desteklenir.</p>
+                  <div class="settings-status-strip" id="detectedBrowsersSummary">Kurulu tarayıcılar taranıyor...</div>
+                  <div class="settings-field-grid">
+                    <label class="settings-field">
+                      <span>Uygulama Penceresi Motoru (<code>Baslat.bat</code>)</span>
+                      <select id="setAppWindowEngine" class="select-input text-sm">
+                        <option value="auto">✨ Otomatik (WebView2 → Chromium --app)</option>
+                        <option value="webview">🪟 Dahili WebView2 Penceresi</option>
+                        <option value="chromium">⚡ Chromium Uygulama Penceresi (--app)</option>
+                        <option value="browser">🌐 Seçili Tarayıcıda Yeni Pencere</option>
+                      </select>
+                    </label>
+                    <label class="settings-field">
+                      <span>Tercih Edilen Uygulama Tarayıcısı</span>
+                      <select id="setAppBrowser" class="select-input text-sm">
+                        <option value="auto">Otomatik Algıla</option>
+                      </select>
+                    </label>
+                    <label class="settings-field">
+                      <span>Harici Link Tarayıcısı (YouTube, MAL, Steam...)</span>
+                      <select id="setExternalBrowser" class="select-input text-sm">
+                        <option value="system">Sistem Varsayılan Tarayıcısı</option>
+                      </select>
+                    </label>
+                    <label class="settings-field">
+                      <span>MAL OAuth2 Giriş Tarayıcısı</span>
+                      <select id="setOauthBrowser" class="select-input text-sm">
+                        <option value="system">🌐 Sistem Varsayılanı (Önerilen · Mevcut Oturum)</option>
+                        <option value="chromium_clean">⚡ İzole Chromium Penceresi (Çerezsiz)</option>
+                        <option value="webview">🪟 Dahili WebView2 Penceresi (Çerezsiz)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="settings-actions">
+                    <button type="button" class="btn-primary btn-sm" id="btnSaveBrowserSettings">💾 Tarayıcı Ayarlarını Kaydet</button>
+                  </div>
+                </div>
 
-          <div class="panel">
-            <h2>💾 Yedekleme &amp; Dışa Aktarma</h2>
-            <p class="panel-sub">Tüm kayıtların ve Tier List'lerin bilgisayarında <code>medya-takip/data/media_tracker.db</code> dosyasında tutulur. İstediğin zaman tam yedek alabilirsin.</p>
-            <div class="settings-actions">
-              <button class="btn-primary" id="btnExportJson">⬇️ Tam Yedek İndir (JSON)</button>
-              <button class="btn-secondary" id="btnExportCsv">📄 Excel / CSV Olarak İndir</button>
+                <div class="panel settings-card settings-control-card">
+                  <div>
+                    <h3>📌 Masaüstü Widget &amp; Sunucu</h3>
+                    <p class="panel-sub">Masaüstü widget'ını açabilir veya arka plandaki yerel Python sunucusunu güvenle kapatabilirsin.</p>
+                  </div>
+                  <div class="settings-actions" style="margin-top:0">
+                    <button class="btn-secondary btn-sm" id="btnLaunchWidgetSettings">📌 Masaüstü Widget'ı Aç</button>
+                    <button class="btn-danger-outline btn-sm" id="btnShutdownApp">⏻ Sunucuyu Kapat</button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
 
-          <div class="panel">
-            <h2>📥 Yedekten Geri Yükle</h2>
-            <p class="panel-sub">Daha önce indirdiğin JSON yedeğini mevcut kayıtlarınla birleştirebilir veya tamamen değiştirebilirsin.</p>
-            <div class="settings-actions">
-              <label class="btn-secondary file-btn">
-                📂 JSON Seç (Birleştir)
-                <input type="file" id="inputImportMerge" accept=".json" hidden />
-              </label>
-              <label class="btn-danger-outline file-btn">
-                ♻️ JSON Seç (Üzerine Yaz)
-                <input type="file" id="inputImportReplace" accept=".json" hidden />
-              </label>
-            </div>
-          </div>
+            <!-- PANE 5: BACKUP, RESTORE & DATA -->
+            <div class="settings-pane" id="settings-pane-data" data-settings-pane="data">
+              <div class="settings-pane-head">
+                <div>
+                  <h2>💾 Yedekleme &amp; Veri Yönetimi</h2>
+                  <p class="panel-sub">Verilerin yerel <code>data/media_tracker.db</code> dosyasında saklanır (API anahtarları yedeklerde otomatik gizlenir)</p>
+                </div>
+              </div>
 
-          <div class="panel">
-            <h2>🖼️ Dikey Kapak Motoru &amp; Opsiyonel SteamGridDB</h2>
-            <p class="panel-sub">Oyunlar için Steam'in yeni hash'li <code>library_capsule_2x</code> dikey afişleri otomatik çekilir. İstersen konsol/özel 600×900 afişler için ücretsiz <strong>SteamGridDB API Key</strong> ekleyebilir veya mevcut yatay kapakları tek tıkla dikeye yükseltebilirsin.</p>
-            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px" id="coverAuditText">Kapaklar taranıyor...</div>
-            <div class="settings-actions" style="margin-bottom:10px">
-              <button type="button" class="btn-primary btn-sm" id="btnUpgradeVerticalCovers">🖼️ Yatay / Eksik Kapakları Dikeye Yükselt</button>
-            </div>
-            <div class="mal-result-banner" id="coverUpgradeResult" style="display:none;margin-bottom:10px"></div>
-            <div class="ep-tmdb-row">
-              <input type="password" id="setSgdbKey" class="text-input text-sm grow" placeholder="Opsiyonel SteamGridDB API Key (yedeklerde gizlenir)..." autocomplete="off" />
-              <button type="button" class="btn-secondary btn-sm" id="btnSaveCoverSettings">💾 Kaydet</button>
-              <button type="button" class="btn-ghost btn-sm" id="btnOpenSgdbPage">SteamGridDB ↗</button>
-            </div>
-          </div>
+              <div class="settings-stack">
+                <div class="settings-grid-2">
+                  <div class="panel settings-card">
+                    <h3>⬇️ Dışa Aktar &amp; Yedek Al</h3>
+                    <p class="panel-sub">Tüm kayıtlarını, Tier List ve Ödüllerini JSON yedeği veya Excel uyumlu CSV olarak indir.</p>
+                    <div class="settings-actions">
+                      <button class="btn-primary btn-sm" id="btnExportJson">⬇️ Tam Yedek İndir (JSON)</button>
+                      <button class="btn-secondary btn-sm" id="btnExportCsv">📄 Excel / CSV İndir</button>
+                    </div>
+                  </div>
 
-          <div class="panel">
-            <h2>📅 Eksik Çıkış Tarihlerini Toplu Çek</h2>
-            <p class="panel-sub">Arşivindeki tüm oyun, film, dizi, anime, manga ve kitapların genel çıkış tarihlerini (tam tarih veya yıl) internetten tek tıkla doldur.</p>
-            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px" id="missingReleaseDatesText">Kontrol ediliyor...</div>
-            <div class="settings-actions">
-              <button type="button" class="btn-primary btn-sm" id="btnBulkFillReleaseDates">🌐 Eksik Çıkış Tarihlerini Çek</button>
-            </div>
-            <div class="mal-result-banner" id="bulkReleaseResult" style="display:none;margin-top:8px"></div>
-          </div>
+                  <div class="panel settings-card settings-danger-tint">
+                    <h3>📥 Yedekten Geri Yükle</h3>
+                    <p class="panel-sub"><strong>Birleştir</strong> mevcut verilerini korur; <strong>Üzerine Yaz</strong> tüm kayıtları silip yedeği yükler.</p>
+                    <div class="settings-actions">
+                      <label class="btn-secondary btn-sm file-btn">
+                        📂 JSON Seç (Birleştir)
+                        <input type="file" id="inputImportMerge" accept=".json" hidden />
+                      </label>
+                      <label class="btn-danger-outline btn-sm file-btn">
+                        ♻️ JSON Seç (Üzerine Yaz)
+                        <input type="file" id="inputImportReplace" accept=".json" hidden />
+                      </label>
+                    </div>
+                  </div>
+                </div>
 
-          <div class="panel">
-            <h2>🧪 Hızlı Başlangıç / Örnek Veriler</h2>
-            <p class="panel-sub">Uygulamayı hemen denemek için her kategoriden örnek kayıtlar ekleyebilirsin (sonra istediğin gibi silebilirsin).</p>
-            <div class="settings-actions">
-              <button class="btn-secondary" id="btnSeedSamples">✨ Örnek Kayıtlar Ekle</button>
+                <div class="panel settings-card settings-control-card">
+                  <div>
+                    <h3>🧪 Hızlı Başlangıç / Örnek Veriler</h3>
+                    <p class="panel-sub">Uygulamayı denemek için her kategoriden örnek kayıtlar ekleyebilirsin (istediğin zaman silebilirsin).</p>
+                  </div>
+                  <div class="settings-actions" style="margin-top:0">
+                    <button class="btn-secondary btn-sm" id="btnSeedSamples">✨ Örnek Kayıtlar Ekle</button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
 
-          <div class="panel">
-            <h2>🌐 Tarayıcı &amp; Pencere Ayarları</h2>
-            <p class="panel-sub"><strong>Zen Browser, Firefox, LibreWolf, Floorp, Chrome, Edge, Brave, Opera, Vivaldi, Arc</strong> ve dahili <strong>WebView2</strong> desteklenir. MAL giriş sayfası görünmez <strong>Google reCAPTCHA v3</strong> kullandığı için OAuth2 varsayılan olarak <strong>oturumunun açık olduğu normal tarayıcında</strong> açılır.</p>
-            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px" id="detectedBrowsersSummary">Kurulu tarayıcılar taranıyor...</div>
-            <div style="display:grid;gap:8px;margin-bottom:10px">
-              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
-                <span>Uygulama Penceresi Motoru (<code>Baslat.bat</code>)</span>
-                <select id="setAppWindowEngine" class="select-input text-sm">
-                  <option value="auto">✨ Otomatik (Önerilen — Yerel Masaüstü Penceresi WebView2 → Çerçevesiz Chromium --app)</option>
-                  <option value="webview">🪟 Dahili WebView2 Penceresi (Zen/Firefox kullanıcıları için ideal)</option>
-                  <option value="chromium">⚡ Chromium Uygulama Penceresi (--app)</option>
-                  <option value="browser">🌐 Seçili Tarayıcıda Yeni Pencere (Zen / Firefox / Varsayılan)</option>
-                </select>
-              </label>
-              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
-                <span>Tercih Edilen Uygulama Tarayıcısı</span>
-                <select id="setAppBrowser" class="select-input text-sm">
-                  <option value="auto">Otomatik Algıla</option>
-                </select>
-              </label>
-              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
-                <span>Harici Link Tarayıcısı (YouTube, Steam, MAL, AniList vb.)</span>
-                <select id="setExternalBrowser" class="select-input text-sm">
-                  <option value="system">Sistem Varsayılan Tarayıcısı</option>
-                </select>
-              </label>
-              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted)">
-                <span>MAL OAuth2 Giriş Tarayıcısı</span>
-                <select id="setOauthBrowser" class="select-input text-sm">
-                  <option value="system">🌐 Sistem Varsayılan Tarayıcısı (Önerilen — Mevcut Oturum &amp; reCAPTCHA Uyumlu)</option>
-                  <option value="chromium_clean">⚡ İzole Chromium Penceresi (İsteğe Bağlı — Çerezsiz)</option>
-                  <option value="webview">🪟 Dahili WebView2 Penceresi (İsteğe Bağlı — Çerezsiz)</option>
-                </select>
-              </label>
-            </div>
-            <div class="settings-actions">
-              <button type="button" class="btn-primary btn-sm" id="btnSaveBrowserSettings">💾 Tarayıcı Ayarlarını Kaydet</button>
-            </div>
-          </div>
-
-          <div class="panel">
-            <h2>🖥️ Uygulama Kontrolü</h2>
-            <p class="panel-sub">Masaüstü widget'ını buradan başlatabilir veya arka plandaki yerel Python sunucusunu güvenle kapatabilirsin.</p>
-            <div class="settings-actions">
-              <button class="btn-secondary" id="btnLaunchWidgetSettings">📌 Masaüstü Widget'ı Aç</button>
-              <button class="btn-danger-outline" id="btnShutdownApp">⏻ Sunucuyu Kapat</button>
-            </div>
           </div>
         </div>
       </section>

@@ -137,8 +137,8 @@ function switchView(view, category = null) {
     titleEl.textContent = "📊 Yıl Özeti & İstatistikler";
     subEl.textContent = "Aylık tempo, harcanan süreler ve yılın en iyileri";
   } else if (view === "settings") {
-    titleEl.textContent = "⚙️ Yedekleme & Ayarlar";
-    subEl.textContent = "Veritabanı yedekleme, içe/dışa aktarma ve uygulama kontrolleri";
+    titleEl.textContent = "⚙️ Ayarlar & Yedekleme";
+    subEl.textContent = "MyAnimeList, medya & kapaklar, arama motorları, tarayıcı ve yedekleme yönetimi";
   }
 
   $("#sidebar").classList.remove("open");

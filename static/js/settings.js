@@ -2,7 +2,7 @@
    Ayarlar, MAL Senkronizasyon, TMDB, Yedekleme & Uygulama Kontrolü
    ============================================================ */
 
-import { CATEGORIES, state, $, todayStr, getStatusLabel, toast, api, actions } from "./core.js";
+import { CATEGORIES, state, $, $$, todayStr, getStatusLabel, toast, api, actions } from "./core.js";
 
 let browserInfoCache = {
   installed_browsers: [],
@@ -18,6 +18,37 @@ let browserInfoCache = {
 
 let malOauthPollTimer = null;
 let malDefaultRedirectCache = "http://127.0.0.1:47829/callback";
+let mediaMissingCoversCount = 0;
+let mediaMissingDatesCount = 0;
+
+function switchSettingsTab(tabKey) {
+  const valid = new Set(["mal", "media", "search", "app", "data"]);
+  const next = valid.has(tabKey) ? tabKey : "mal";
+  $$("#settingsNav .settings-nav-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.settingsTab === next);
+  });
+  $$("#view-settings .settings-pane").forEach((pane) => {
+    pane.classList.toggle("active", pane.dataset.settingsPane === next);
+  });
+  try {
+    localStorage.setItem("medya_settings_tab", next);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function updateMediaNavBadge() {
+  const el = $("#navBadgeMedia");
+  if (!el) return;
+  const total = (Number(mediaMissingCoversCount) || 0) + (Number(mediaMissingDatesCount) || 0);
+  if (total > 0) {
+    el.textContent = total > 99 ? "99+" : String(total);
+    el.style.display = "inline-flex";
+    el.title = `${mediaMissingCoversCount} kapak yükseltilebilir, ${mediaMissingDatesCount} çıkış tarihi eksik`;
+  } else {
+    el.style.display = "none";
+  }
+}
 
 function escOpt(str) {
   return String(str || "")
@@ -181,6 +212,14 @@ async function loadMalSyncStatus() {
         modeTag.className = "mal-api-mode-tag";
       }
       if (pullHint) pullHint.textContent = "(API'siz Public mod — Client ID eklenince API v2'ye geçer)";
+    }
+
+    const dotMal = $("#navDotMal");
+    if (dotMal) {
+      dotMal.className = "snav-dot" + (apiCfg.oauth_connected ? " is-connected" : (apiCfg.has_client_id ? " is-ready" : ""));
+      dotMal.title = apiCfg.oauth_connected
+        ? `OAuth2 Bağlı (@${apiCfg.oauth_username || "MAL"})`
+        : (apiCfg.has_client_id ? "MAL API v2 Hazır" : "API'siz mod");
     }
 
     const chip = $("#malConnectedAccountChip");
@@ -910,6 +949,8 @@ async function loadCoverSettingsAndAudit() {
     }
     if (audRes && $("#coverAuditText")) {
       const { vertical, horizontal, missing, remote = 0, upgradeable_count } = audRes;
+      mediaMissingCoversCount = Number(upgradeable_count) || 0;
+      updateMediaNavBadge();
       const remoteTxt = remote > 0 ? ` · ${remote} harici` : "";
       $("#coverAuditText").textContent = upgradeable_count > 0
         ? `📊 ${vertical} dikey${remoteTxt} · ${horizontal} yatay · ${missing} eksik kapak (${upgradeable_count} kayıt dikeye yükseltilebilir)`
@@ -969,6 +1010,8 @@ function updateMissingReleaseDatesUi() {
   const el = $("#missingReleaseDatesText");
   if (!el) return;
   const missing = state.entries.filter((e) => e.category !== "youtube" && !e.release_date).length;
+  mediaMissingDatesCount = missing;
+  updateMediaNavBadge();
   el.textContent = missing > 0
     ? `📌 Şu an ${missing} kaydın genel çıkış tarihi eksik.`
     : "✅ Arşivindeki tüm kayıtların çıkış tarihi dolu!";
@@ -1031,6 +1074,16 @@ async function shutdownServer() {
 
 
 export function bindSettingsEvents() {
+  $$("#settingsNav .settings-nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsTab(btn.dataset.settingsTab));
+  });
+  try {
+    const savedTab = localStorage.getItem("medya_settings_tab");
+    if (savedTab) switchSettingsTab(savedTab);
+  } catch {
+    // ignore
+  }
+
   $("#btnSaveMalApi")?.addEventListener("click", () => saveMalApiSettings(false));
   $("#btnTestMalApi")?.addEventListener("click", testMalApiConnection);
   $("#btnClearMalSecret")?.addEventListener("click", clearMalClientSecretOnly);
