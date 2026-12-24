@@ -132,6 +132,7 @@ DEFAULT_SEARCH_ENGINES = {
     "book": [
         {"id": "se_1000kitap", "name": "1000Kitap", "url": "https://1000kitap.com/ara?q=%s"},
         {"id": "se_goodreads", "name": "Goodreads", "url": "https://www.goodreads.com/search?q=%s"},
+        {"id": "se_novelupdates", "name": "NovelUpdates", "url": "https://www.novelupdates.com/?s=%s&post_type=seriesplans"},
     ],
     "youtube": [
         {"id": "se_youtube", "name": "YouTube", "url": "https://www.youtube.com/results?search_query=%s"},

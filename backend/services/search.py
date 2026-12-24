@@ -741,28 +741,58 @@ def search_wikipedia_vertical_covers(
         return []
 
 
-def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[str, Any]]:
-    gql = """
-    query ($search: String, $type: MediaType) {
-      Page(perPage: 8) {
-        media(search: $search, type: $type, sort: SEARCH_MATCH) {
-          idMal
-          title { romaji english }
-          coverImage { extraLarge large }
-          description(asHtml: false)
-          episodes
-          chapters
-          season
-          seasonYear
-          startDate { year month day }
-          nextAiringEpisode { airingAt episode }
-          studios(isMain: true) { nodes { name } }
-          genres
+def _fetch_anilist_search(
+    query: str,
+    media_type: str = "ANIME",
+    format_filter: str | None = None,
+) -> list[dict[str, Any]]:
+    if format_filter:
+        gql = """
+        query ($search: String, $type: MediaType, $format: MediaFormat) {
+          Page(perPage: 8) {
+            media(search: $search, type: $type, format: $format, sort: SEARCH_MATCH) {
+              idMal
+              title { romaji english }
+              coverImage { extraLarge large }
+              description(asHtml: false)
+              episodes
+              chapters
+              volumes
+              season
+              seasonYear
+              startDate { year month day }
+              nextAiringEpisode { airingAt episode }
+              studios(isMain: true) { nodes { name } }
+              genres
+            }
+          }
         }
-      }
-    }
-    """
-    payload = json.dumps({"query": gql, "variables": {"search": query, "type": media_type}}).encode("utf-8")
+        """
+        variables: dict[str, Any] = {"search": query, "type": media_type, "format": format_filter}
+    else:
+        gql = """
+        query ($search: String, $type: MediaType) {
+          Page(perPage: 8) {
+            media(search: $search, type: $type, sort: SEARCH_MATCH) {
+              idMal
+              title { romaji english }
+              coverImage { extraLarge large }
+              description(asHtml: false)
+              episodes
+              chapters
+              volumes
+              season
+              seasonYear
+              startDate { year month day }
+              nextAiringEpisode { airingAt episode }
+              studios(isMain: true) { nodes { name } }
+              genres
+            }
+          }
+        }
+        """
+        variables = {"search": query, "type": media_type}
+    payload = json.dumps({"query": gql, "variables": variables}).encode("utf-8")
     req = urllib.request.Request(
         "https://graphql.anilist.co",
         data=payload,
@@ -821,23 +851,182 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
         raw_mal_id = m.get("idMal")
         mal_kind = "anime" if media_type == "ANIME" else "manga"
         ext_id = f"mal:{mal_kind}:{int(raw_mal_id)}" if isinstance(raw_mal_id, int) and raw_mal_id > 0 else ""
+        is_novel = format_filter == "NOVEL"
+        display_title = (t_obj.get("english") or t_obj.get("romaji") or title).strip() if is_novel else title
+        sub_label = f"{yr}{' · ' if yr else ''}Web / Light Novel".strip() if is_novel else f"{yr}{' · ' if yr and studios else ''}{studios}".strip()
         out.append(
             {
-                "title": title,
-                "subtitle": f"{yr}{' · ' if yr and studios else ''}{studios}".strip(),
+                "title": display_title,
+                "subtitle": sub_label,
                 "cover_url": cover,
                 "fallback_cover_urls": fallbacks,
                 "orientation": "vertical" if cover else "unknown",
-                "progress_total": (m.get("episodes") if media_type == "ANIME" else m.get("chapters")) or 0,
+                "progress_total": (m.get("episodes") if media_type == "ANIME" else (m.get("chapters") or m.get("volumes"))) or 0,
                 "progress_unit": "bölüm",
-                "platform_meta": studios,
+                "platform_meta": "NovelUpdates / Light Novel" if is_novel else studios,
                 "synopsis": clean_synopsis_text(m.get("description")),
                 "genres": normalize_genres(m.get("genres") or []),
-                "external_id": ext_id,
+                "external_id": "" if is_novel else ext_id,
                 **rel,
             }
         )
     return out
+
+
+_NU_SERIES_URL_RE = re.compile(r"https?://(?:www\.)?novelupdates\.com/series/([a-z0-9][a-z0-9-]*)/?", re.IGNORECASE)
+
+
+def extract_novelupdates_slug(raw: str) -> str:
+    """NovelUpdates seri linkinden aranabilir başlık metni çıkarır."""
+    m = _NU_SERIES_URL_RE.search(str(raw or "").strip())
+    if not m:
+        return ""
+    return re.sub(r"-+", " ", m.group(1)).strip()
+
+
+def _is_cloudflare_challenge(html_text: str) -> bool:
+    low = (html_text or "").lower()
+    markers = (
+        "just a moment...",
+        "cf-browser-verification",
+        "challenge-platform",
+        "attention required! | cloudflare",
+        "verify you are human",
+    )
+    return any(mk in low for mk in markers)
+
+
+def _strip_html_inline(raw: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", str(raw or ""))
+    return re.sub(r"\s+", " ", html_lib.unescape(txt)).strip()
+
+
+def parse_novelupdates_search_html(html_text: str) -> list[dict[str, Any]]:
+    """NovelUpdates arama sonuç sayfasındaki (.search_main_box_nu) serilerini ayrıştırır."""
+    if not html_text or _is_cloudflare_challenge(html_text):
+        return []
+    blocks = re.split(r'<div\s+class="search_main_box_nu"', html_text)[1:9]
+    out: list[dict[str, Any]] = []
+    for blk in blocks:
+        m_title = re.search(
+            r'<div\s+class="search_title"[^>]*>.*?<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>',
+            blk,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not m_title:
+            continue
+        series_url = html_lib.unescape(m_title.group(1)).strip()
+        title = _strip_html_inline(m_title.group(2))
+        if not title:
+            continue
+
+        m_img = re.search(r'<div\s+class="search_img_nu"[^>]*>.*?<img[^>]+src="([^"]+)"', blk, flags=re.I | re.S)
+        cover = html_lib.unescape(m_img.group(1)).strip() if m_img else ""
+        if cover.startswith("//"):
+            cover = "https:" + cover
+
+        m_ch = re.search(r"(\d+)\s*Chapters?", blk, flags=re.IGNORECASE)
+        chapters = int(m_ch.group(1)) if m_ch else 0
+
+        m_yr = re.search(r"\b(19\d{2}|20\d{2})\b", blk)
+        yr = int(m_yr.group(1)) if m_yr else None
+        rel = parse_release_date_info(year=yr, source="NovelUpdates") if yr else empty_release_info()
+        rel["release_source"] = "NovelUpdates"
+
+        raw_genres = re.findall(r'class="gennew\s+search"[^>]*>(.*?)</a>', blk, flags=re.I | re.S)
+        genres = normalize_genres([_strip_html_inline(g) for g in raw_genres if _strip_html_inline(g)])
+
+        m_desc = re.search(r'<div\s+class="search_body_nu"[^>]*>(.*?)</div>', blk, flags=re.I | re.S)
+        desc_clean = ""
+        if m_desc:
+            body_chunk = re.sub(r'<div\s+class="search_(?:title|stats|genre)"[^>]*>.*?</div>', " ", m_desc.group(1), flags=re.I | re.S)
+            desc_clean = clean_synopsis_text(_strip_html_inline(body_chunk))
+
+        sub_parts = [p for p in (str(yr) if yr else "", "NovelUpdates", f"{chapters} bölüm" if chapters else "") if p]
+        out.append(
+            {
+                "title": title,
+                "subtitle": " · ".join(sub_parts),
+                "cover_url": cover,
+                "fallback_cover_urls": [],
+                "orientation": "vertical" if cover else "unknown",
+                "progress_total": chapters,
+                "progress_unit": "bölüm",
+                "platform_meta": "NovelUpdates",
+                "synopsis": desc_clean,
+                "genres": genres,
+                "source_url": series_url,
+                **rel,
+            }
+        )
+    return out
+
+
+def parse_novelupdates_series_html(html_text: str, page_url: str = "") -> dict[str, Any] | None:
+    """Doğrudan yapıştırılan NovelUpdates seri sayfasını ayrıştırır."""
+    if not html_text or _is_cloudflare_challenge(html_text):
+        return None
+    m_title = re.search(r'<div\s+class="seriestitlenu"[^>]*>(.*?)</div>', html_text, flags=re.I | re.S)
+    title = _strip_html_inline(m_title.group(1)) if m_title else ""
+    if not title:
+        return None
+
+    m_img = re.search(r'<div\s+class="seriesimg"[^>]*>.*?<img[^>]+src="([^"]+)"', html_text, flags=re.I | re.S)
+    cover = html_lib.unescape(m_img.group(1)).strip() if m_img else ""
+    if cover.startswith("//"):
+        cover = "https:" + cover
+
+    m_desc = re.search(r'<div\s+id="editdescription"[^>]*>(.*?)</div>', html_text, flags=re.I | re.S)
+    synopsis = clean_synopsis_text(_strip_html_inline(m_desc.group(1))) if m_desc else ""
+
+    m_yr = re.search(r'<div\s+id="edityear"[^>]*>.*?(19\d{2}|20\d{2})', html_text, flags=re.I | re.S)
+    yr = int(m_yr.group(1)) if m_yr else None
+    rel = parse_release_date_info(year=yr, source="NovelUpdates") if yr else empty_release_info()
+    rel["release_source"] = "NovelUpdates"
+
+    m_auth = re.search(r'<div\s+id="showauthors"[^>]*>(.*?)</div>', html_text, flags=re.I | re.S)
+    author = _strip_html_inline(m_auth.group(1)) if m_auth else ""
+
+    m_gbox = re.search(r'<div\s+id="seriesgenre"[^>]*>(.*?)</div>', html_text, flags=re.I | re.S)
+    raw_genres = re.findall(r"<a[^>]*>(.*?)</a>", m_gbox.group(1), flags=re.I | re.S) if m_gbox else []
+    genres = normalize_genres([_strip_html_inline(g) for g in raw_genres if _strip_html_inline(g)])
+
+    m_ch = re.search(r"(\d+)\s*(?:Web\s+Novel\s+)?Chapters?", html_text, flags=re.I)
+    chapters = int(m_ch.group(1)) if m_ch else 0
+
+    sub_parts = [p for p in (str(yr) if yr else "", "NovelUpdates", author) if p]
+    return {
+        "title": title,
+        "subtitle": " · ".join(sub_parts),
+        "cover_url": cover,
+        "fallback_cover_urls": [],
+        "orientation": "vertical" if cover else "unknown",
+        "progress_total": chapters,
+        "progress_unit": "bölüm",
+        "platform_meta": author or "NovelUpdates",
+        "synopsis": synopsis,
+        "genres": genres,
+        "source_url": page_url,
+        **rel,
+    }
+
+
+def _fetch_novelupdates(query: str) -> list[dict[str, Any]]:
+    """NovelUpdates serilerini standart HTTP ile dener; bot/Cloudflare engeli varsa sessizce geri çekilir."""
+    q = str(query or "").strip()
+    if not q:
+        return []
+    try:
+        if _NU_SERIES_URL_RE.match(q):
+            raw, _ = media_utils.fetch_url_bytes(q, timeout=4.5)
+            item = parse_novelupdates_series_html(raw.decode("utf-8", errors="replace"), page_url=q)
+            return [item] if item else []
+        encoded_nu = urllib.parse.quote_plus(q)
+        url = f"https://www.novelupdates.com/?s={encoded_nu}&post_type=seriesplans"
+        raw, _ = media_utils.fetch_url_bytes(url, timeout=4.5)
+        return parse_novelupdates_search_html(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        return []
 
 
 def _load_optional_steamgriddb_key() -> str:
@@ -1158,10 +1347,23 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                 )
 
     elif category == "book":
+        nu_slug_query = extract_novelupdates_slug(q)
+        book_q = nu_slug_query or q
+        book_encoded = urllib.parse.quote(book_q)
+
+        def _fetch_nu_books() -> list[dict[str, Any]]:
+            return _fetch_novelupdates(q)
+
+        def _fetch_anilist_novels() -> list[dict[str, Any]]:
+            try:
+                return _fetch_anilist_search(book_q, "MANGA", format_filter="NOVEL")
+            except Exception:
+                return []
+
         def _fetch_google_books() -> list[dict[str, Any]]:
             try:
                 raw_g, _ = media_utils.fetch_url_bytes(
-                    f"https://www.googleapis.com/books/v1/volumes?q={encoded}&maxResults=8&printType=books",
+                    f"https://www.googleapis.com/books/v1/volumes?q={book_encoded}&maxResults=8&printType=books",
                     timeout=5.5,
                 )
                 gdata = json.loads(raw_g.decode("utf-8", errors="replace"))
@@ -1208,7 +1410,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
         def _fetch_open_library() -> list[dict[str, Any]]:
             try:
                 raw_o, _ = media_utils.fetch_url_bytes(
-                    f"https://openlibrary.org/search.json?q={encoded}&limit=8&fields=title,author_name,cover_i,first_publish_year,number_of_pages_median",
+                    f"https://openlibrary.org/search.json?q={book_encoded}&limit=8&fields=title,author_name,cover_i,first_publish_year,number_of_pages_median,subject",
                     timeout=5.5,
                 )
                 odata = json.loads(raw_o.decode("utf-8", errors="replace"))
@@ -1230,8 +1432,8 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                                 "progress_total": doc.get("number_of_pages_median") or 0,
                                 "progress_unit": "sayfa",
                                 "platform_meta": authors,
-                                "synopsis": clean_synopsis_text(info.get("description")),
-                                "genres": normalize_genres(info.get("categories") or []),
+                                "synopsis": "",
+                                "genres": normalize_genres((doc.get("subject") or [])[:8]),
                                 **rel,
                             }
                         )
@@ -1239,21 +1441,29 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
             except Exception:
                 return []
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            gb_list = pool.submit(_fetch_google_books).result()
-            ol_list = pool.submit(_fetch_open_library).result()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            f_nu = pool.submit(_fetch_nu_books)
+            f_ln = pool.submit(_fetch_anilist_novels)
+            f_gb = pool.submit(_fetch_google_books)
+            f_ol = pool.submit(_fetch_open_library)
+            nu_list = f_nu.result()
+            ln_list = f_ln.result()
+            gb_list = f_gb.result()
+            ol_list = f_ol.result()
 
+        # Prioritize NovelUpdates + Web/Light Novels first when NU URL or strong novel hit exists
+        merged_books = (nu_list + ln_list + gb_list + ol_list) if nu_slug_query else (nu_list + gb_list[:4] + ln_list + gb_list[4:] + ol_list)
         seen_keys: set[str] = set()
-        for item in gb_list + ol_list:
-            key = db.norm_title_key(item["title"]) + ":" + db.norm_title_key(item.get("platform_meta", ""))
+        for item in merged_books:
+            key = db.norm_title_key(item["title"])
             if not item.get("cover_url") or key in seen_keys:
                 continue
             seen_keys.add(key)
             results.append(item)
-            if len(results) >= 10:
+            if len(results) >= 12:
                 break
         if not results:
-            results = (gb_list + ol_list)[:8]
+            results = merged_books[:8]
 
     elif category == "series":
         tmdb_key, tmdb_lang = _load_optional_tmdb_creds()

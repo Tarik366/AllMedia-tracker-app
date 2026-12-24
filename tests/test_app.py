@@ -3246,6 +3246,107 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.assertEqual(b_off["active_theme_ids"], [])
         self.assertEqual(b_off["ui_styles"], [])
 
+    def test_33_novelupdates_and_webnovel_book_search(self) -> None:
+        from backend.services import search as search_svc
+
+        # 1. NovelUpdates is included in default book search engines
+        book_engines = config.DEFAULT_SEARCH_ENGINES["book"]
+        nu_engs = [e for e in book_engines if e["id"] == "se_novelupdates"]
+        self.assertEqual(len(nu_engs), 1)
+        self.assertIn("novelupdates.com", nu_engs[0]["url"])
+        self.assertIn("%s", nu_engs[0]["url"])
+
+        # 2. Slug extraction from pasted NovelUpdates series URL
+        self.assertEqual(
+            search_svc.extract_novelupdates_slug("https://www.novelupdates.com/series/lord-of-the-mysteries/"),
+            "lord of the mysteries",
+        )
+        self.assertEqual(search_svc.extract_novelupdates_slug("regular book title"), "")
+
+        # 3. NovelUpdates search HTML parser extracts title, cover, genres, chapters & year
+        sample_nu_search = """
+        <div class="search_main_box_nu">
+          <div class="search_img_nu"><img src="https://cdn.novelupdates.com/images/2020/01/lotm.jpg" /></div>
+          <div class="search_body_nu">
+            <div class="search_title"><a href="https://www.novelupdates.com/series/lord-of-the-mysteries/">Lord of the Mysteries</a></div>
+            <div class="search_stats"><span>1432 Chapters</span><span>2018</span></div>
+            <div class="search_genre"><a class="gennew search">Fantasy</a><a class="gennew search">Mystery</a></div>
+            With the rising tide of steam power and machinery, who can come close to being a Beyonder?
+          </div>
+        </div>
+        """
+        parsed_search = search_svc.parse_novelupdates_search_html(sample_nu_search)
+        self.assertEqual(len(parsed_search), 1)
+        self.assertEqual(parsed_search[0]["title"], "Lord of the Mysteries")
+        self.assertEqual(parsed_search[0]["progress_total"], 1432)
+        self.assertEqual(parsed_search[0]["progress_unit"], "bölüm")
+        self.assertEqual(parsed_search[0]["release_source"], "NovelUpdates")
+        self.assertIn("Fantastik", parsed_search[0]["genres"])
+        self.assertIn("Gizem", parsed_search[0]["genres"])
+
+        # 4. Direct NovelUpdates series page parser + Cloudflare challenge rejection
+        sample_nu_page = """
+        <div class="seriestitlenu">Omniscient Reader&#039;s Viewpoint</div>
+        <div class="seriesimg"><img src="https://cdn.novelupdates.com/images/2019/05/orv.jpg" /></div>
+        <div id="editdescription"><p>Only I know the end of this world.</p></div>
+        <div id="edityear">2018</div>
+        <div id="showauthors">sing N song</div>
+        <div id="seriesgenre"><a>Action</a><a>Adventure</a><a>Fantasy</a></div>
+        <div>551 Chapters</div>
+        """
+        parsed_page = search_svc.parse_novelupdates_series_html(
+            sample_nu_page, "https://www.novelupdates.com/series/omniscient-readers-viewpoint/"
+        )
+        self.assertIsNotNone(parsed_page)
+        self.assertEqual(parsed_page["title"], "Omniscient Reader's Viewpoint")
+        self.assertEqual(parsed_page["platform_meta"], "sing N song")
+        self.assertEqual(parsed_page["progress_total"], 551)
+        self.assertIn("Aksiyon", parsed_page["genres"])
+
+        self.assertEqual(search_svc.parse_novelupdates_search_html("<title>Just a moment...</title>"), [])
+        self.assertIsNone(search_svc.parse_novelupdates_series_html("<div>cf-browser-verification</div>"))
+
+        # 5. Book search combines NovelUpdates URL slug -> AniList NOVEL fallback + fixed Open Library seamlessly
+        with unittest.mock.patch.object(search_svc, "_fetch_novelupdates", return_value=[]), \
+             unittest.mock.patch.object(
+                 search_svc,
+                 "_fetch_anilist_search",
+                 return_value=[
+                     {
+                         "title": "Lord of the Mysteries",
+                         "subtitle": "2018 · Web / Light Novel",
+                         "cover_url": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/lotm.jpg",
+                         "fallback_cover_urls": [],
+                         "orientation": "vertical",
+                         "progress_total": 1432,
+                         "progress_unit": "bölüm",
+                         "platform_meta": "NovelUpdates / Light Novel",
+                         "synopsis": "Steam power and Beyonder mysteries.",
+                         "genres": ["Fantastik", "Gizem"],
+                         "external_id": "",
+                         "release_date": "2018-04-01",
+                         "release_date_exact": True,
+                         "release_date_label": "",
+                         "release_date_kind": "release",
+                         "release_source": "AniList",
+                         "original_release_date": "2018-04-01",
+                     }
+                 ],
+             ) as mock_al, \
+             unittest.mock.patch.object(
+                 media_utils,
+                 "fetch_url_bytes",
+                 side_effect=[
+                     (json.dumps({"items": []}).encode("utf-8"), "application/json"),
+                     (json.dumps({"docs": [{"title": "Lord of the Mysteries", "author_name": ["Cuttlefish"], "cover_i": 12345, "first_publish_year": 2018, "subject": ["Fantasy"]}]}).encode("utf-8"), "application/json"),
+                 ],
+             ):
+            hits = search_svc.search_online_media("book", "https://www.novelupdates.com/series/lord-of-the-mysteries/")
+            mock_al.assert_called_once_with("lord of the mysteries", "MANGA", format_filter="NOVEL")
+            self.assertGreaterEqual(len(hits), 1)
+            self.assertEqual(hits[0]["title"], "Lord of the Mysteries")
+            self.assertEqual(hits[0]["progress_unit"], "bölüm")
+
 
 if __name__ == "__main__":
     unittest.main()
