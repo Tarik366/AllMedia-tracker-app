@@ -43,8 +43,12 @@ body.pl-theme-pastel-90s-os .sidebar {
 body.pl-theme-pastel-90s-os .brand {
   background: #ff9bc9;
   border-bottom: 2px solid #18181b;
-  margin: -14px -14px 12px -14px;
-  padding: 14px 16px;
+  margin: -14px -12px 4px -12px;
+  padding: 13px 14px;
+}
+
+body.pl-theme-pastel-90s-os .sidebar-nav-wrap {
+  padding: 2px 6px 8px 2px;
 }
 
 body.pl-theme-pastel-90s-os .brand-title {
@@ -117,6 +121,15 @@ body.pl-theme-pastel-90s-os .nav-badge {
 body.pl-theme-pastel-90s-os .sidebar-footer {
   border-top: 2px solid #18181b !important;
   background: #fcebb8;
+  margin: 0 -12px -14px -12px;
+  padding: 10px 12px 12px 12px;
+}
+
+body.pl-theme-pastel-90s-os .db-pill {
+  background: #fff8e1 !important;
+  border: 1.5px solid #18181b !important;
+  color: #18181b !important;
+  font-weight: 600;
 }
 
 /* ---------- Topbar (Classic Menu Bar) ---------- */
@@ -141,6 +154,8 @@ body.pl-theme-pastel-90s-os .btn-secondary,
 body.pl-theme-pastel-90s-os .btn-ghost,
 body.pl-theme-pastel-90s-os .btn-danger-outline,
 body.pl-theme-pastel-90s-os .chip,
+body.pl-theme-pastel-90s-os .pill,
+body.pl-theme-pastel-90s-os .pref-choice-btn,
 body.pl-theme-pastel-90s-os .settings-nav-btn,
 body.pl-theme-pastel-90s-os .mode-pill-btn {
   border: 2px solid #18181b !important;
@@ -160,16 +175,22 @@ body.pl-theme-pastel-90s-os .btn-primary:hover {
 
 body.pl-theme-pastel-90s-os .btn-secondary,
 body.pl-theme-pastel-90s-os .btn-ghost,
-body.pl-theme-pastel-90s-os .chip {
+body.pl-theme-pastel-90s-os .chip,
+body.pl-theme-pastel-90s-os .pill,
+body.pl-theme-pastel-90s-os .pref-choice-btn {
   background: #ffefc2 !important;
 }
 body.pl-theme-pastel-90s-os .btn-secondary:hover,
 body.pl-theme-pastel-90s-os .btn-ghost:hover,
-body.pl-theme-pastel-90s-os .chip:hover {
+body.pl-theme-pastel-90s-os .chip:hover,
+body.pl-theme-pastel-90s-os .pill:hover,
+body.pl-theme-pastel-90s-os .pref-choice-btn:hover {
   background: #ffe399 !important;
 }
 
 body.pl-theme-pastel-90s-os .chip.active,
+body.pl-theme-pastel-90s-os .pill.active,
+body.pl-theme-pastel-90s-os .pref-choice-btn.active,
 body.pl-theme-pastel-90s-os .settings-nav-btn.active {
   background: #ff9bc9 !important;
   color: #18181b !important;
@@ -193,6 +214,10 @@ body.pl-theme-pastel-90s-os .panel,
 body.pl-theme-pastel-90s-os .kpi-card,
 body.pl-theme-pastel-90s-os .pref-card,
 body.pl-theme-pastel-90s-os .pl-card,
+body.pl-theme-pastel-90s-os .drama-card,
+body.pl-theme-pastel-90s-os .award-card,
+body.pl-theme-pastel-90s-os .yt-card,
+body.pl-theme-pastel-90s-os .gif-card,
 body.pl-theme-pastel-90s-os .empty-state {
   background: #fff5d6 !important;
   border: 2px solid #18181b !important;
@@ -201,10 +226,33 @@ body.pl-theme-pastel-90s-os .empty-state {
   color: #18181b !important;
 }
 
+body.pl-theme-pastel-90s-os .pl-card-icon {
+  background: #ffefc2 !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b;
+}
+
+body.pl-theme-pastel-90s-os .pl-pill {
+  border: 1.5px solid #18181b !important;
+  color: #18181b !important;
+}
+body.pl-theme-pastel-90s-os .pl-pill-showcase {
+  background: #fde047 !important;
+}
+body.pl-theme-pastel-90s-os .pl-pill-json {
+  background: #ff9bc9 !important;
+}
+body.pl-theme-pastel-90s-os .pl-pill-py {
+  background: #a8df6e !important;
+}
+body.pl-theme-pastel-90s-os .pl-pill-src {
+  background: #e9d5ff !important;
+}
+
 body.pl-theme-pastel-90s-os .panel-header {
   background: #a88bfa !important;
   border-bottom: 2px solid #18181b !important;
-  margin: -18px -18px 16px -18px;
+  margin: -18px -20px 14px -20px;
   padding: 11px 64px 11px 16px !important;
   border-radius: 8px 8px 0 0;
   position: relative;

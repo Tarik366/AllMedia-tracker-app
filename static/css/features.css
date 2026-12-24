@@ -163,7 +163,7 @@
   min-height: 110px;
   padding: 10px;
   border-radius: var(--radius-md);
-  background: rgba(9, 13, 22, 0.55);
+  background: var(--surface-sub);
   border: 1px dashed var(--border);
 }
 
@@ -374,7 +374,7 @@
   font-size: 16px;
   font-weight: 800;
   letter-spacing: -0.01em;
-  color: #fef3c7;
+  color: var(--pill-amber);
   line-height: 1.25;
 }
 
@@ -397,7 +397,7 @@
   height: 28px;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: rgba(9, 13, 22, 0.55);
+  background: var(--surface-sub);
   color: var(--text-muted);
   cursor: pointer;
   display: flex;
@@ -408,7 +408,7 @@
 }
 
 .award-tool-btn:hover {
-  color: #fff;
+  color: var(--text-main);
   border-color: rgba(250, 204, 21, 0.5);
   background: rgba(245, 158, 11, 0.15);
 }
@@ -465,7 +465,7 @@
   font-size: 17px;
   font-weight: 800;
   line-height: 1.25;
-  color: #fff;
+  color: var(--text-main);
 }
 
 .award-winner-meta {
@@ -479,8 +479,8 @@
 
 .award-winner-note {
   font-size: 12.5px;
-  color: #cbd5e1;
-  background: rgba(9, 13, 22, 0.5);
+  color: var(--text-muted);
+  background: var(--surface-sub);
   border-left: 2px solid #f59e0b;
   padding: 6px 9px;
   border-radius: 0 6px 6px 0;
@@ -499,14 +499,14 @@
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  background: rgba(9, 13, 22, 0.35);
+  background: var(--surface-sub);
   transition: all 0.15s;
 }
 
 .award-empty-slot:hover {
   border-color: #facc15;
   background: rgba(245, 158, 11, 0.08);
-  color: #fef08a;
+  color: var(--pill-warning);
 }
 
 .award-nominees-bar {
@@ -537,7 +537,7 @@
   gap: 6px;
   padding: 4px 8px 4px 4px;
   border-radius: 8px;
-  background: rgba(9, 13, 22, 0.65);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
   color: var(--text-main);
   font-size: 11.5px;
@@ -610,7 +610,7 @@
 }
 
 .award-picker-box {
-  background: rgba(9, 13, 22, 0.6);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px;
@@ -643,7 +643,7 @@
   color: var(--text-muted);
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(20, 29, 47, 0.7);
+  background: var(--surface-card);
   border: 1px solid var(--border);
 }
 
@@ -761,7 +761,7 @@
   flex-wrap: wrap;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: rgba(9, 13, 22, 0.65);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
 }
 
@@ -777,7 +777,7 @@
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 99px;
-  background: rgba(20, 29, 47, 0.88);
+  background: var(--surface-card);
   border: 1px solid var(--border);
   color: var(--text-main);
 }
@@ -806,7 +806,7 @@
   gap: 6px;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
-  background: rgba(9, 13, 22, 0.65);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
 }
 
@@ -823,7 +823,7 @@
 }
 
 .ep-canvas-area {
-  background: rgba(9, 13, 22, 0.72);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 14px;
@@ -850,7 +850,7 @@
 .ep-season-title {
   font-size: 13px;
   font-weight: 800;
-  color: #e2e8f0;
+  color: var(--text-main);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -862,7 +862,7 @@
   padding: 2px 8px;
   border-radius: 99px;
   background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
+  color: var(--pill-cyan);
 }
 
 .ep-heatmap-grid {
@@ -931,7 +931,7 @@
   gap: 6px;
   padding: 4px;
   border-radius: 10px;
-  background: rgba(9, 13, 22, 0.72);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
   align-self: flex-start;
 }
@@ -964,7 +964,7 @@
   border-radius: 99px;
   border: 1px solid rgba(250, 204, 21, 0.35);
   background: rgba(250, 204, 21, 0.08);
-  color: #fde047;
+  color: var(--pill-warning);
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -990,7 +990,7 @@
   gap: 8px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(9, 13, 22, 0.68);
+  background: var(--surface-sub);
   border: 1px solid rgba(56, 189, 248, 0.28);
 }
 
@@ -1034,7 +1034,7 @@
   padding: 1px 6px;
   border-radius: 99px;
   background: rgba(250, 204, 21, 0.16);
-  color: #fde047;
+  color: var(--pill-warning);
   font-weight: 700;
 }
 
@@ -1042,7 +1042,7 @@
   padding: 1px 6px;
   border-radius: 99px;
   background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
+  color: var(--pill-cyan);
   font-weight: 600;
 }
 
@@ -1050,7 +1050,7 @@
   padding: 1px 6px;
   border-radius: 99px;
   background: rgba(168, 85, 247, 0.16);
-  color: #d8b4fe;
+  color: var(--pill-purple);
   font-weight: 600;
 }
 
@@ -1082,7 +1082,7 @@
   border-radius: 99px;
   background: rgba(168, 85, 247, 0.2);
   border: 1px solid rgba(168, 85, 247, 0.4);
-  color: #e9d5ff;
+  color: var(--pill-purple);
 }
 
 @media (max-width: 720px) {
@@ -1161,7 +1161,7 @@
   border-radius: 99px;
   background: rgba(147, 51, 234, 0.2);
   border: 1px solid rgba(168, 85, 247, 0.45);
-  color: #e9d5ff;
+  color: var(--pill-purple);
   font-weight: 700;
   font-size: 10px;
 }
@@ -1171,7 +1171,7 @@
   border-radius: 99px;
   background: rgba(100, 116, 139, 0.2);
   border: 1px solid rgba(148, 163, 184, 0.35);
-  color: #cbd5e1;
+  color: var(--text-muted);
   font-weight: 700;
   font-size: 10px;
 }
@@ -1214,7 +1214,7 @@
   gap: 10px;
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(20, 29, 47, 0.72);
+  background: var(--surface-card);
   border: 1px solid var(--border);
   cursor: pointer;
   transition: all 0.12s;
@@ -1412,7 +1412,7 @@
 .cal-stat-chip {
   padding: 5px 11px;
   border-radius: 99px;
-  background: rgba(9, 13, 22, 0.72);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
   font-size: 12px;
   font-weight: 600;
@@ -1597,7 +1597,7 @@
 .cal-mini-chip.drama-chip {
   background: rgba(244, 63, 94, 0.16);
   border-color: rgba(244, 63, 94, 0.45);
-  color: #fda4af;
+  color: var(--pill-danger);
 }
 
 /* Lower 2-Column Layout */
@@ -1649,7 +1649,7 @@
   padding: 6px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: rgba(11, 17, 29, 0.78);
+  background: var(--surface-sub);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1723,7 +1723,7 @@
   border-radius: 4px;
   background: rgba(245, 158, 11, 0.18);
   border-left: 2px solid var(--mc, #f59e0b);
-  color: #fef3c7;
+  color: var(--pill-amber);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1732,7 +1732,7 @@
 .cal-mini-chip.prio-high {
   background: linear-gradient(90deg, rgba(239, 68, 68, 0.34), rgba(249, 115, 22, 0.28));
   border-left: 2.5px solid #fb923c;
-  color: #fff7ed;
+  color: var(--pill-orange);
   font-weight: 700;
 }
 
@@ -1767,7 +1767,7 @@
   gap: 10px;
   padding: 9px 11px;
   border-radius: 10px;
-  background: rgba(20, 29, 47, 0.78);
+  background: var(--surface-card);
   border: 1px solid var(--border);
   border-left: 3px solid var(--ic, var(--accent));
 }
@@ -1813,20 +1813,20 @@
 .prio-chip.prio-high.active {
   background: linear-gradient(135deg, rgba(239, 68, 68, 0.28), rgba(249, 115, 22, 0.34));
   border-color: #fb923c;
-  color: #fff7ed;
+  color: var(--pill-orange);
   box-shadow: 0 0 12px rgba(249, 115, 22, 0.28);
 }
 
 .prio-chip.prio-medium.active {
   background: rgba(56, 189, 248, 0.2);
   border-color: #38bdf8;
-  color: #e0f2fe;
+  color: var(--pill-info);
 }
 
 .prio-chip.prio-low.active {
   background: rgba(148, 163, 184, 0.2);
   border-color: #94a3b8;
-  color: #f1f5f9;
+  color: var(--text-main);
 }
 
 .prio-badge {
@@ -1843,19 +1843,19 @@
 .prio-badge.prio-high {
   background: linear-gradient(135deg, rgba(239, 68, 68, 0.28), rgba(249, 115, 22, 0.34));
   border: 1px solid rgba(251, 146, 60, 0.65);
-  color: #fed7aa;
+  color: var(--pill-orange);
 }
 
 .prio-badge.prio-medium {
   background: rgba(56, 189, 248, 0.14);
   border: 1px solid rgba(56, 189, 248, 0.35);
-  color: #bae6fd;
+  color: var(--pill-info);
 }
 
 .prio-badge.prio-low {
   background: rgba(148, 163, 184, 0.14);
   border: 1px solid rgba(148, 163, 184, 0.32);
-  color: #cbd5e1;
+  color: var(--text-muted);
 }
 
 .cal-upcoming-filters {
@@ -1876,7 +1876,7 @@
   gap: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(11, 17, 29, 0.72);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
 }
 
@@ -1936,19 +1936,19 @@
 .rel-date-badge.exact {
   background: rgba(16, 185, 129, 0.16);
   border: 1px solid rgba(52, 211, 153, 0.4);
-  color: #6ee7b7;
+  color: var(--pill-success);
 }
 
 .rel-date-badge.approx {
   background: rgba(245, 158, 11, 0.16);
   border: 1px solid rgba(251, 191, 36, 0.42);
-  color: #fde68a;
+  color: var(--pill-amber);
 }
 
 .rel-date-badge.next-ep {
   background: rgba(56, 189, 248, 0.18);
   border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #bae6fd;
+  color: var(--pill-info);
 }
 
 .cal-release-hint {
@@ -1965,7 +1965,7 @@
 
 /* Official MAL API v2 & OAuth2 Box */
 .mal-api-box {
-  background: rgba(11, 17, 29, 0.72);
+  background: var(--surface-sub);
   border: 1px solid rgba(56, 189, 248, 0.25);
   border-radius: var(--radius-md);
   padding: 13px 15px;
@@ -1999,7 +1999,7 @@
 .mal-api-mode-tag.is-active {
   background: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.45);
-  color: #6ee7b7;
+  color: var(--pill-success);
 }
 
 .mal-api-inputs {
@@ -2040,9 +2040,9 @@
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 5px;
-  background: rgba(15, 23, 42, 0.9);
+  background: var(--surface-sub);
   border: 1px solid var(--border);
-  color: #bae6fd;
+  color: var(--pill-info);
 }
 
 .mal-oauth-actions {
@@ -2061,7 +2061,7 @@
   flex-wrap: wrap;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
-  background: rgba(15, 23, 42, 0.72);
+  background: var(--surface-sub);
   border: 1px solid rgba(99, 102, 241, 0.25);
   margin-bottom: 10px;
 }
@@ -2082,7 +2082,7 @@
   border-radius: 99px;
   font-size: 12px;
   font-weight: 700;
-  color: #86efac;
+  color: var(--pill-success);
   background: rgba(16, 185, 129, 0.16);
   border: 1px solid rgba(52, 211, 153, 0.42);
 }
@@ -2100,19 +2100,19 @@
   border: 1px solid rgba(251, 191, 36, 0.32);
   font-size: 12px;
   line-height: 1.5;
-  color: #fde68a;
+  color: var(--pill-amber);
 }
 
 .mal-setup-hint-text code {
   font-size: 11px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(15, 23, 42, 0.75);
-  color: #bae6fd;
+  background: var(--surface-sub);
+  color: var(--pill-info);
 }
 
 .mal-setup-hint-text a {
-  color: #7dd3fc;
+  color: var(--pill-cyan);
   text-decoration: underline;
 }
 
@@ -2206,14 +2206,14 @@
   border-radius: 99px;
   background: rgba(56, 189, 248, 0.16);
   border: 1px solid rgba(56, 189, 248, 0.4);
-  color: #bae6fd;
+  color: var(--pill-info);
   white-space: nowrap;
 }
 
 .countdown-pill.soon {
   background: rgba(245, 158, 11, 0.22);
   border-color: rgba(245, 158, 11, 0.55);
-  color: #fde68a;
+  color: var(--pill-amber);
 }
 
 .countdown-pill.today {
