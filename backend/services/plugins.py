@@ -319,12 +319,12 @@ def _sanitize_cosmetic_payload(raw_manifest: dict[str, Any], plugin_id: str, plu
         if clean_list:
             search_engines[ck] = clean_list
 
-    raw_css = str(raw_manifest.get("custom_css") or "").strip()[:25000]
+    raw_css = str(raw_manifest.get("custom_css") or "").strip()[:60000]
     safe_css = re.sub(r"</\s*style", "", raw_css, flags=re.IGNORECASE)
 
     preview_colors = []
     if isinstance(raw_manifest.get("preview_colors"), list):
-        preview_colors = [_sanitize_css_value(c) for c in raw_manifest["preview_colors"][:5] if _sanitize_css_value(c)]
+        preview_colors = [_sanitize_css_value(c) for c in raw_manifest["preview_colors"][:6] if _sanitize_css_value(c)]
     if not preview_colors:
         for vk in ("--bg-base", "--bg-card", "--accent", "--accent-2"):
             if clean_vars.get(vk):
@@ -373,6 +373,7 @@ def _parse_manifest_file(manifest_path: Path, source: str, is_single_file: bool)
     entry_py = ""
     ui_js = ""
     style_css = ""
+    css_files: list[str] = []
 
     if not is_single_file:
         if ptype == "python":
@@ -390,6 +391,17 @@ def _parse_manifest_file(manifest_path: Path, source: str, is_single_file: bool)
             style_css = sc
         elif (plugin_dir / "style.css").is_file():
             style_css = "style.css"
+
+        raw_css_files = raw.get("css_files") if isinstance(raw.get("css_files"), list) else []
+        for cf in raw_css_files[:8]:
+            cf_str = str(cf or "").strip().replace("\\", "/").lstrip("/")
+            if not cf_str or ".." in cf_str or not cf_str.lower().endswith(".css"):
+                continue
+            cand = (plugin_dir / cf_str).resolve()
+            if str(cand).startswith(str(plugin_dir.resolve())) and cand.is_file() and cf_str not in css_files:
+                css_files.append(cf_str)
+        if style_css and style_css not in css_files:
+            css_files.insert(0, style_css)
 
     cfg_schema = []
     if isinstance(raw.get("config_schema"), list):
@@ -430,6 +442,8 @@ def _parse_manifest_file(manifest_path: Path, source: str, is_single_file: bool)
         "entry_py": entry_py,
         "ui_js": ui_js,
         "style_css": style_css,
+        "css_files": css_files,
+        "showcase": bool(raw.get("showcase", False)),
         "config_schema": cfg_schema,
         "cosmetic": cosmetic,
     }
@@ -718,6 +732,7 @@ def get_active_frontend_bundle() -> dict[str, Any]:
         merged_search: dict[str, list[dict[str, str]]] = {}
         custom_css_parts: list[str] = []
         active_themes: list[str] = []
+        active_theme_ids: list[str] = []
         ui_scripts: list[dict[str, str]] = []
         ui_styles: list[dict[str, str]] = []
 
@@ -729,9 +744,10 @@ def get_active_frontend_bundle() -> dict[str, Any]:
             if meta["type"] == "cosmetic" and meta.get("cosmetic"):
                 c = meta["cosmetic"]
                 t = c["theme"]
-                if t["variables"]:
+                if t["variables"] or c["custom_css"] or meta.get("css_files"):
                     merged_vars.update(t["variables"])
                     active_themes.append(meta["name"])
+                    active_theme_ids.append(pid)
                 if t["font_family"]:
                     font_family = t["font_family"]
                 if t["background_gradient"]:
@@ -747,13 +763,14 @@ def get_active_frontend_bundle() -> dict[str, Any]:
                 if c["custom_css"]:
                     custom_css_parts.append(f"/* Plugin: {pid} */\n{c['custom_css']}")
 
-            if meta.get("style_css"):
-                ui_styles.append({"plugin_id": pid, "url": f"/api/plugins/{pid}/assets/{meta['style_css']}"})
+            for cf in (meta.get("css_files") or ([meta["style_css"]] if meta.get("style_css") else [])):
+                ui_styles.append({"plugin_id": pid, "file": cf, "url": f"/api/plugins/{pid}/assets/{cf}"})
             if meta.get("ui_js") and (meta["type"] != "python" or pid in _LOADED_PY):
                 ui_scripts.append({"plugin_id": pid, "url": f"/api/plugins/{pid}/assets/{meta['ui_js']}"})
 
         return {
             "active_themes": active_themes,
+            "active_theme_ids": active_theme_ids,
             "theme": {
                 "variables": merged_vars,
                 "font_family": font_family,
@@ -800,14 +817,15 @@ def list_plugins_payload() -> dict[str, Any]:
                     "logs": list(_PLUGIN_LOGS.get(pid, []))[-15:],
                     "actions": list(rt.actions) if rt else [],
                     "has_ui_js": bool(meta.get("ui_js")),
-                    "has_style_css": bool(meta.get("style_css")),
+                    "has_style_css": bool(meta.get("style_css") or meta.get("css_files")),
+                    "showcase": bool(meta.get("showcase")),
                     "config_schema": meta.get("config_schema") or [],
                     "config": cfg,
                     "cosmetic": meta.get("cosmetic"),
                 }
             )
 
-        out.sort(key=lambda p: (0 if p["enabled"] else 1, 0 if p["type"] == "cosmetic" else 1, p["name"].lower()))
+        out.sort(key=lambda p: (0 if p["enabled"] else 1, 0 if p.get("showcase") else 1, 0 if p["type"] == "cosmetic" else 1, p["name"].lower()))
         return {
             "ok": True,
             "plugins": out,
@@ -845,7 +863,7 @@ def save_cosmetic_plugin(payload: dict[str, Any], enable_after: bool = True) -> 
         "theme": payload.get("theme") if isinstance(payload.get("theme"), dict) else {},
         "categories": payload.get("categories") if isinstance(payload.get("categories"), dict) else {},
         "presets": payload.get("presets") if isinstance(payload.get("presets"), dict) else {},
-        "custom_css": str(payload.get("custom_css") or "").strip()[:25000],
+        "custom_css": str(payload.get("custom_css") or "").strip()[:60000],
     }
     # Sanitize before writing to verify cleanliness
     clean_cos = _sanitize_cosmetic_payload(manifest, raw_id, config.PLUGINS_USER_DIR)
@@ -1005,7 +1023,32 @@ def export_plugin_json(plugin_id: str) -> tuple[str, bytes]:
     meta = discovered.get(pid)
     if not meta:
         raise FileNotFoundError("Eklenti bulunamadı.")
-    manifest_bytes = Path(meta["manifest_path"]).read_bytes()
+    manifest_path = Path(meta["manifest_path"])
+    manifest_bytes = manifest_path.read_bytes()
+    # Embed external css_files into portable single-file JSON export for cosmetic themes
+    css_files = meta.get("css_files") or []
+    if meta.get("type") == "cosmetic" and css_files and not meta.get("is_single_file"):
+        try:
+            obj = json.loads(manifest_bytes.decode("utf-8"))
+            plugin_dir = Path(meta["plugin_dir"])
+            chunks: list[str] = []
+            existing_css = str(obj.get("custom_css") or "").strip()
+            if existing_css:
+                chunks.append(existing_css)
+            for cf in css_files:
+                fp = (plugin_dir / cf).resolve()
+                if str(fp).startswith(str(plugin_dir.resolve())) and fp.is_file():
+                    raw = fp.read_text(encoding="utf-8", errors="ignore").strip()[:60000]
+                    raw = re.sub(r"</\s*style", "", raw, flags=re.IGNORECASE)
+                    if raw:
+                        chunks.append(f"/* Bundled from {cf} */\n{raw}")
+            if chunks:
+                obj["custom_css"] = "\n\n".join(chunks)[:60000]
+            obj.pop("css_files", None)
+            obj.pop("style", None)
+            return f"{pid}.json", json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+        except Exception:
+            pass
     return f"{pid}.json", manifest_bytes
 
 

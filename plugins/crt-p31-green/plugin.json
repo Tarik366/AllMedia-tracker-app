@@ -1,0 +1,61 @@
+{
+  "id": "crt-p31-green",
+  "name": "P31 Yeşil Fosfor CRT Monitör",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "📟",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "IBM 5151 / Pip-Boy tarzı zümrüt yeşil fosfor parlaması, ince CRT tarama çizgileri (scanline), kavisli monitör kenar vinyeti, vektör HUD çerçeveleri ve içi boş retro piksel ok imleci.",
+  "preview_colors": ["#020B05", "#061B0D", "#33FF66", "#14B84A", "#0A3B1A"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#020b05",
+      "--bg-elevated": "#041409",
+      "--bg-card": "#061b0d",
+      "--bg-card-hover": "#0a2a14",
+      "--bg-input": "#020d06",
+      "--border": "rgba(51, 255, 102, 0.34)",
+      "--border-strong": "rgba(51, 255, 102, 0.72)",
+      "--text-main": "#b8ffca",
+      "--text-muted": "#5be382",
+      "--text-dim": "#2b8a47",
+      "--accent": "#33ff66",
+      "--accent-2": "#00e676",
+      "--accent-glow": "rgba(51, 255, 102, 0.32)",
+      "--success": "#33ff66",
+      "--warning": "#b9ff33",
+      "--danger": "#ff5c5c",
+      "--info": "#33ff66",
+      "--radius-sm": "2px",
+      "--radius-md": "3px",
+      "--radius-lg": "4px",
+      "--shadow-lg": "0 0 28px rgba(51, 255, 102, 0.16)"
+    },
+    "font_family": "'Cascadia Mono', 'Consolas', 'Courier New', monospace"
+  },
+  "categories": {
+    "game": { "icon": "👾", "color": "#33ff66" },
+    "movie": { "icon": "📽️", "color": "#4ade80" },
+    "series": { "icon": "📡", "color": "#22c55e" },
+    "anime": { "icon": "⚡", "color": "#86efac" },
+    "manga": { "icon": "📟", "color": "#33ff66" },
+    "book": { "icon": "📼", "color": "#10b981" }
+  },
+  "presets": {
+    "award_templates": {
+      "crt_p31_scifi": {
+        "label": "Retro Bilgisayar & Bilim Kurgu Ödülleri",
+        "items": [
+          { "icon": "📟", "title": "En İyi Bilim Kurgu / Distopya Dünyası" },
+          { "icon": "⚡", "title": "En Akıl Alıcı Teknoloji / Fikir" },
+          { "icon": "👾", "title": "En İyi Retro-Fütüristik Sanat" },
+          { "icon": "📡", "title": "En Gerilimli Atmosfer" },
+          { "icon": "📼", "title": "Kült Klasik Olacak Yapım" }
+        ]
+      }
+    }
+  }
+}

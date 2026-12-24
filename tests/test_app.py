@@ -3134,6 +3134,118 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.assertEqual(ep9_after["tags"], "İkonik Sahne, Aksiyon")
         self.assertEqual(self.req("DELETE", f"/api/entries/{an_after['id']}")[0], 200)
 
+    def test_31_app_preferences_and_i18n_persistence(self) -> None:
+        # 1. Default preferences
+        st0, _, raw0 = self.req("GET", "/api/settings/preferences")
+        self.assertEqual(st0, 200)
+        p0 = json.loads(raw0)["preferences"]
+        self.assertEqual(p0["language"], "tr")
+        self.assertEqual(p0["theme"], "dark")
+        self.assertTrue(p0["confirm_delete"])
+
+        # 2. Save EN + Light/OLED + Compact + ISO + 5-star + Startup view + invalid values sanitized
+        st1, _, raw1 = self.req(
+            "PUT",
+            "/api/settings/preferences",
+            {
+                "preferences": {
+                    "language": "en",
+                    "theme": "oled",
+                    "card_density": "compact",
+                    "font_scale": "large",
+                    "reduce_motion": True,
+                    "startup_view": "dramas",
+                    "default_library_mode": "table",
+                    "default_library_sort": "rating_desc",
+                    "date_format": "iso",
+                    "rating_scale": "five",
+                    "confirm_delete": False,
+                }
+            },
+        )
+        self.assertEqual(st1, 200)
+        p1 = json.loads(raw1)["preferences"]
+        self.assertEqual(p1["language"], "en")
+        self.assertEqual(p1["theme"], "oled")
+        self.assertEqual(p1["card_density"], "compact")
+        self.assertEqual(p1["font_scale"], "large")
+        self.assertTrue(p1["reduce_motion"])
+        self.assertEqual(p1["startup_view"], "dramas")
+        self.assertEqual(p1["date_format"], "iso")
+        self.assertEqual(p1["rating_scale"], "five")
+        self.assertFalse(p1["confirm_delete"])
+
+        # 3. Export & Replace Import preserves app_preferences
+        _, _, ex_raw = self.req("GET", "/api/export")
+        bundle = json.loads(ex_raw)
+        self.assertEqual(bundle["settings"]["app_preferences"]["language"], "en")
+        self.assertEqual(self.req("POST", "/api/import", {"mode": "replace", "data": bundle})[0], 200)
+        _, _, after_raw = self.req("GET", "/api/settings/preferences")
+        self.assertEqual(json.loads(after_raw)["preferences"]["theme"], "oled")
+
+        # 4. Reset back to TR defaults cleanly
+        self.req("PUT", "/api/settings/preferences", {"preferences": {"language": "tr", "theme": "dark", "confirm_delete": True}})
+
+    def test_32_retro_showcase_themes_css_files_and_portable_export(self) -> None:
+        # 1. All 4 new retro showcase themes are discovered alongside the original 3 built-ins
+        st, _, raw = self.req("GET", "/api/plugins")
+        self.assertEqual(st, 200)
+        plist = {p["id"]: p for p in json.loads(raw)["plugins"]}
+        showcase_ids = ["pastel-90s-os", "win95-classic", "crt-p31-green", "amber-mainframe"]
+        for sid in showcase_ids:
+            self.assertIn(sid, plist)
+            self.assertEqual(plist[sid]["type"], "cosmetic")
+            self.assertTrue(plist[sid]["showcase"])
+            self.assertTrue(plist[sid]["has_style_css"])
+            self.assertGreaterEqual(len(plist[sid]["cosmetic"]["preview_colors"]), 4)
+
+        # 2. Enabling pastel-90s-os exposes style.css, active_theme_ids & custom award template
+        st_on, _, on_raw = self.req("POST", "/api/plugins/pastel-90s-os/toggle", {"enabled": True})
+        self.assertEqual(st_on, 200)
+        b1 = json.loads(on_raw)["bundle"]
+        self.assertEqual(b1["active_theme_ids"], ["pastel-90s-os"])
+        self.assertTrue(any(s["plugin_id"] == "pastel-90s-os" and s["url"].endswith("/style.css") for s in b1["ui_styles"]))
+        self.assertIn("pastel-90s-os:pastel_90s_cozy", b1["presets"]["award_templates"])
+
+        # 3. Switching to win95-classic auto-disables previous exclusive theme
+        st_w95, _, w95_raw = self.req("POST", "/api/plugins/win95-classic/toggle", {"enabled": True})
+        self.assertEqual(st_w95, 200)
+        b2 = json.loads(w95_raw)["bundle"]
+        self.assertEqual(b2["active_theme_ids"], ["win95-classic"])
+        self.assertNotIn("pastel-90s-os:pastel_90s_cozy", b2["presets"]["award_templates"])
+        self.assertIn("win95-classic:win95_pc_classics", b2["presets"]["award_templates"])
+
+        # 4. External style.css and SVG cursor assets serve with proper MIME types
+        st_css, ct_css, css_bytes = self.req("GET", "/api/plugins/crt-p31-green/assets/style.css")
+        self.assertEqual(st_css, 200)
+        self.assertIn("text/css", ct_css)
+        self.assertIn(b"pl-theme-crt-p31-green", css_bytes)
+
+        st_svg1, ct_svg1, svg1 = self.req("GET", "/api/plugins/crt-p31-green/assets/assets/cursor-green.svg")
+        self.assertEqual(st_svg1, 200)
+        self.assertIn("svg", ct_svg1)
+        self.assertIn(b"#33ff66", svg1)
+
+        st_svg2, ct_svg2, svg2 = self.req("GET", "/api/plugins/amber-mainframe/assets/assets/cursor-amber.svg")
+        self.assertEqual(st_svg2, 200)
+        self.assertIn("svg", ct_svg2)
+        self.assertIn(b"#ffb000", svg2)
+
+        # 5. Portable single-file JSON export embeds external style.css automatically
+        st_exp, _, exp_raw = self.req("GET", "/api/plugins/win95-classic/export")
+        self.assertEqual(st_exp, 200)
+        exp_obj = json.loads(exp_raw)
+        self.assertEqual(exp_obj["id"], "win95-classic")
+        self.assertNotIn("css_files", exp_obj)
+        self.assertIn("pl-theme-win95-classic", exp_obj.get("custom_css", ""))
+
+        # 6. Disabling theme clears active_theme_ids & ui_styles cleanly
+        st_off, _, off_raw = self.req("POST", "/api/plugins/win95-classic/toggle", {"enabled": False})
+        self.assertEqual(st_off, 200)
+        b_off = json.loads(off_raw)["bundle"]
+        self.assertEqual(b_off["active_theme_ids"], [])
+        self.assertEqual(b_off["ui_styles"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

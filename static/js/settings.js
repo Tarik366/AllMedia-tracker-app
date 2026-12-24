@@ -3,6 +3,7 @@
    ============================================================ */
 
 import { CATEGORIES, state, $, $$, todayStr, getStatusLabel, toast, api, actions } from "./core.js";
+import { applyAppPreferences } from "./i18n.js";
 
 let browserInfoCache = {
   installed_browsers: [],
@@ -24,8 +25,8 @@ let activeCloudProvider = "local_folder";
 let gdrivePollTimer = null;
 
 function switchSettingsTab(tabKey) {
-  const valid = new Set(["mal", "plugins", "media", "search", "app", "data", "logs"]);
-  const next = valid.has(tabKey) ? tabKey : "mal";
+  const valid = new Set(["general", "mal", "plugins", "media", "search", "app", "data", "logs"]);
+  const next = valid.has(tabKey) ? tabKey : "general";
   $$("#settingsNav .settings-nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.settingsTab === next);
   });
@@ -36,6 +37,56 @@ function switchSettingsTab(tabKey) {
     localStorage.setItem("medya_settings_tab", next);
   } catch {
     // ignore storage errors
+  }
+}
+
+function renderAppPreferencesUi() {
+  const p = state.prefs || {};
+  $$("#prefLangPicker [data-pref-lang]").forEach((b) => b.classList.toggle("active", b.dataset.prefLang === (p.language || "tr")));
+  $$("#prefThemePicker [data-pref-theme]").forEach((b) => b.classList.toggle("active", b.dataset.prefTheme === (p.theme || "dark")));
+  $$("#prefDensityPicker [data-pref-density]").forEach((b) => b.classList.toggle("active", b.dataset.prefDensity === (p.card_density || "normal")));
+  $$("#prefFontScalePicker [data-pref-font]").forEach((b) => b.classList.toggle("active", b.dataset.prefFont === (p.font_scale || "normal")));
+  if ($("#prefReduceMotion")) $("#prefReduceMotion").checked = Boolean(p.reduce_motion);
+  if ($("#prefStartupView")) $("#prefStartupView").value = p.startup_view || "dashboard";
+  if ($("#prefLibMode")) $("#prefLibMode").value = p.default_library_mode || "grid";
+  if ($("#prefLibSort")) $("#prefLibSort").value = p.default_library_sort || "updated_desc";
+  if ($("#prefDateFormat")) $("#prefDateFormat").value = p.date_format || "tr_short";
+  if ($("#prefRatingScale")) $("#prefRatingScale").value = p.rating_scale || "ten";
+  if ($("#prefConfirmDelete")) $("#prefConfirmDelete").checked = p.confirm_delete !== false;
+}
+
+async function loadAppPreferences() {
+  try {
+    const res = await api("/api/settings/preferences");
+    if (res?.preferences) {
+      applyAppPreferences(res.preferences);
+      renderAppPreferencesUi();
+    }
+  } catch {
+    renderAppPreferencesUi();
+  }
+  return state.prefs;
+}
+
+async function updateAppPreferences(patch, silent = false) {
+  const merged = { ...state.prefs, ...patch };
+  applyAppPreferences(merged);
+  renderAppPreferencesUi();
+  try {
+    const res = await api("/api/settings/preferences", {
+      method: "PUT",
+      body: JSON.stringify({ preferences: merged }),
+    });
+    if (res?.preferences) {
+      applyAppPreferences(res.preferences);
+      renderAppPreferencesUi();
+    }
+    actions.renderCurrentView?.();
+    if (!silent) {
+      toast(merged.language === "en" ? "Preferences saved ✓" : "Ayarlar kaydedildi ✓", "success");
+    }
+  } catch (err) {
+    toast(err.message, "error");
   }
 }
 
@@ -1615,6 +1666,69 @@ export function bindSettingsEvents() {
   $("#btnSeedSamples").addEventListener("click", seedSampleData);
   $("#btnLaunchWidgetSettings").addEventListener("click", launchDesktopWidget);
   $("#btnShutdownApp").addEventListener("click", shutdownServer);
+
+  // General & Appearance Preferences bindings
+  $("#btnQuickLang")?.addEventListener("click", () => {
+    const nextLang = state.prefs?.language === "en" ? "tr" : "en";
+    updateAppPreferences({ language: nextLang }, false);
+  });
+  $("#prefLangPicker")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-pref-lang]");
+    if (btn) updateAppPreferences({ language: btn.dataset.prefLang }, false);
+  });
+  $("#prefThemePicker")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-pref-theme]");
+    if (btn) updateAppPreferences({ theme: btn.dataset.prefTheme }, true);
+  });
+  $("#prefDensityPicker")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-pref-density]");
+    if (btn) updateAppPreferences({ card_density: btn.dataset.prefDensity }, true);
+  });
+  $("#prefFontScalePicker")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-pref-font]");
+    if (btn) updateAppPreferences({ font_scale: btn.dataset.prefFont }, true);
+  });
+  $("#prefReduceMotion")?.addEventListener("change", (ev) => {
+    updateAppPreferences({ reduce_motion: ev.target.checked }, true);
+  });
+  $("#prefStartupView")?.addEventListener("change", (ev) => {
+    updateAppPreferences({ startup_view: ev.target.value }, false);
+  });
+  $("#prefLibMode")?.addEventListener("change", (ev) => {
+    state.libraryMode = ev.target.value;
+    updateAppPreferences({ default_library_mode: ev.target.value }, false);
+  });
+  $("#prefLibSort")?.addEventListener("change", (ev) => {
+    state.librarySort = ev.target.value;
+    updateAppPreferences({ default_library_sort: ev.target.value }, false);
+  });
+  $("#prefDateFormat")?.addEventListener("change", (ev) => {
+    updateAppPreferences({ date_format: ev.target.value }, false);
+  });
+  $("#prefRatingScale")?.addEventListener("change", (ev) => {
+    updateAppPreferences({ rating_scale: ev.target.value }, false);
+  });
+  $("#prefConfirmDelete")?.addEventListener("change", (ev) => {
+    updateAppPreferences({ confirm_delete: ev.target.checked }, true);
+  });
+  $("#btnResetAppPrefs")?.addEventListener("click", () => {
+    updateAppPreferences(
+      {
+        language: "tr",
+        theme: "dark",
+        card_density: "normal",
+        font_scale: "normal",
+        reduce_motion: false,
+        startup_view: "dashboard",
+        default_library_mode: "grid",
+        default_library_sort: "updated_desc",
+        date_format: "tr_short",
+        rating_scale: "ten",
+        confirm_delete: true,
+      },
+      false
+    );
+  });
 }
 
-export { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };
+export { loadAppPreferences, loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget };

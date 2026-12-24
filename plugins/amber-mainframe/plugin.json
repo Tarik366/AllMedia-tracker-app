@@ -1,0 +1,61 @@
+{
+  "id": "amber-mainframe",
+  "name": "P3 Kehribar Mainframe Terminal",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🟠",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "1980'ler VT220 sıcak kehribar fosfor terminali: kesikli mainframe çizgileri, köşeli parantezli kontroller, yanıp sönen blok imleç, hizalı telemetri tabloları ve sıcak amber CRT tarama katmanı.",
+  "preview_colors": ["#090602", "#170F05", "#FFB000", "#FF7A00", "#6B470D"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#090602",
+      "--bg-elevated": "#120c04",
+      "--bg-card": "#170f05",
+      "--bg-card-hover": "#241707",
+      "--bg-input": "#0b0702",
+      "--border": "rgba(255, 176, 0, 0.32)",
+      "--border-strong": "rgba(255, 176, 0, 0.72)",
+      "--text-main": "#ffe3a3",
+      "--text-muted": "#d99a26",
+      "--text-dim": "#855b14",
+      "--accent": "#ffb000",
+      "--accent-2": "#ff7a00",
+      "--accent-glow": "rgba(255, 176, 0, 0.30)",
+      "--success": "#ffb000",
+      "--warning": "#ff7a00",
+      "--danger": "#ff4d4d",
+      "--info": "#ffc947",
+      "--radius-sm": "0px",
+      "--radius-md": "0px",
+      "--radius-lg": "2px",
+      "--shadow-lg": "0 0 26px rgba(255, 176, 0, 0.14)"
+    },
+    "font_family": "'Cascadia Mono', 'Consolas', 'Lucida Console', monospace"
+  },
+  "categories": {
+    "game": { "icon": "▣", "color": "#ffb000" },
+    "movie": { "icon": "▶", "color": "#ff8c00" },
+    "series": { "icon": "▤", "color": "#ffc947" },
+    "anime": { "icon": "◈", "color": "#ff7a00" },
+    "manga": { "icon": "▥", "color": "#f59e0b" },
+    "book": { "icon": "▦", "color": "#fbbf24" }
+  },
+  "presets": {
+    "award_templates": {
+      "amber_mainframe_cyber": {
+        "label": "Mainframe & Siber Arşiv Ödülleri",
+        "items": [
+          { "icon": "🟠", "title": "En Derin Lore & Veri Arşivi" },
+          { "icon": "🔐", "title": "En Zekice Gizem / Senaryo Kurgusu" },
+          { "icon": "⚡", "title": "En Yoğun Cyberpunk / Noir Atmosfer" },
+          { "icon": "🛰️", "title": "Yılın Sinyal Veren Gizli Hazinesi" },
+          { "icon": "💾", "title": "Kalıcı Belleğe Kazınan Final" }
+        ]
+      }
+    }
+  }
+}

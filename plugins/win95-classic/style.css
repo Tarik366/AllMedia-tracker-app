@@ -1,0 +1,426 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: Windows 95 / 98 Classic Desktop
+   Referans: Klasik #008080 masaüstü, #C0C0C0 3B kabartma/çökme
+   pencereler, lacivert başlık çubukları, 0px köşeler ve
+   bloklu mavi kurulum ilerleme çubuğu.
+   ============================================================ */
+
+body.pl-theme-win95-classic {
+  background: #008080 !important;
+  background-image: none !important;
+  color: #000000 !important;
+  -webkit-font-smoothing: none;
+}
+
+body.pl-theme-win95-classic * {
+  border-radius: 0 !important;
+}
+
+/* ---------- Authentic Win95 Checkerboard Scrollbars ---------- */
+body.pl-theme-win95-classic ::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+body.pl-theme-win95-classic ::-webkit-scrollbar-track {
+  background-color: #dfdfdf;
+  background-image: repeating-conic-gradient(#c0c0c0 0% 25%, #ffffff 0% 50%);
+  background-size: 2px 2px;
+}
+body.pl-theme-win95-classic ::-webkit-scrollbar-thumb {
+  background: #c0c0c0;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080;
+}
+
+/* ---------- Reusable 3D Raised & Sunken Bevel Helpers ---------- */
+body.pl-theme-win95-classic .sidebar {
+  background: #c0c0c0 !important;
+  border-right: 2px solid #000000 !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px 0 0 #808080 !important;
+}
+
+body.pl-theme-win95-classic .brand {
+  background: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+  margin: -14px -14px 12px -14px;
+  padding: 10px 12px;
+  border-bottom: 2px solid #808080;
+}
+
+body.pl-theme-win95-classic .brand-title {
+  background: none !important;
+  -webkit-text-fill-color: #ffffff !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 14px !important;
+  letter-spacing: 0;
+}
+body.pl-theme-win95-classic .brand-sub {
+  color: #dbeafe !important;
+  font-size: 11px !important;
+}
+
+/* Start-Button Inspired Primary Add Button */
+body.pl-theme-win95-classic .btn-add-main {
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  border: none !important;
+  font-weight: 700 !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080 !important;
+  transition: none !important;
+}
+body.pl-theme-win95-classic .btn-add-main:hover {
+  background: #d4d0c8 !important;
+}
+body.pl-theme-win95-classic .btn-add-main:active {
+  box-shadow:
+    inset 1px 1px 0 #000000,
+    inset -1px -1px 0 #ffffff,
+    inset 2px 2px 0 #808080,
+    inset -2px -2px 0 #dfdfdf !important;
+  padding-top: 11px !important;
+  padding-bottom: 9px !important;
+}
+
+body.pl-theme-win95-classic .nav-group-label,
+body.pl-theme-win95-classic .nav-group-toggle {
+  color: #000000 !important;
+  font-weight: 700;
+  border-bottom: 1px solid #808080;
+  box-shadow: 0 1px 0 #ffffff;
+}
+
+body.pl-theme-win95-classic .nav-item {
+  color: #000000 !important;
+  border: 1px solid transparent !important;
+}
+body.pl-theme-win95-classic .nav-item:hover {
+  background: #dfdfdf !important;
+  color: #000000 !important;
+}
+body.pl-theme-win95-classic .nav-item.active {
+  background: #000080 !important;
+  color: #ffffff !important;
+  outline: 1px dotted #ffff00;
+  outline-offset: -2px;
+}
+body.pl-theme-win95-classic .nav-item.active::before {
+  display: none !important;
+}
+body.pl-theme-win95-classic .nav-badge {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid #808080 !important;
+}
+
+body.pl-theme-win95-classic .sidebar-footer {
+  background: #c0c0c0 !important;
+  border-top: 1px solid #808080 !important;
+  box-shadow: inset 0 1px 0 #ffffff;
+  color: #000000 !important;
+}
+
+/* ---------- Topbar (Classic Taskbar / Window Strip) ---------- */
+body.pl-theme-win95-classic .topbar {
+  background: #c0c0c0 !important;
+  border-bottom: 2px solid #000000 !important;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -1px 0 #808080 !important;
+}
+body.pl-theme-win95-classic .page-title {
+  color: #000000 !important;
+  font-weight: 700 !important;
+}
+body.pl-theme-win95-classic .page-subtitle {
+  color: #333333 !important;
+}
+
+/* ---------- Classic Win95 3D Bevel Buttons ---------- */
+body.pl-theme-win95-classic .btn-primary,
+body.pl-theme-win95-classic .btn-secondary,
+body.pl-theme-win95-classic .btn-ghost,
+body.pl-theme-win95-classic .btn-danger-outline,
+body.pl-theme-win95-classic .chip,
+body.pl-theme-win95-classic .settings-nav-btn,
+body.pl-theme-win95-classic .mode-pill-btn {
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  border: none !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080 !important;
+  transition: none !important;
+}
+
+body.pl-theme-win95-classic .btn-primary {
+  font-weight: 700 !important;
+  outline: 1px solid #000000;
+}
+body.pl-theme-win95-classic .btn-danger-outline {
+  color: #800000 !important;
+  font-weight: 700 !important;
+}
+
+body.pl-theme-win95-classic .btn-primary:hover,
+body.pl-theme-win95-classic .btn-secondary:hover,
+body.pl-theme-win95-classic .btn-ghost:hover,
+body.pl-theme-win95-classic .chip:hover {
+  background: #d4d0c8 !important;
+}
+
+body.pl-theme-win95-classic .btn-primary:active,
+body.pl-theme-win95-classic .btn-secondary:active,
+body.pl-theme-win95-classic .btn-ghost:active,
+body.pl-theme-win95-classic .chip:active,
+body.pl-theme-win95-classic .chip.active,
+body.pl-theme-win95-classic .settings-nav-btn.active {
+  box-shadow:
+    inset 1px 1px 0 #000000,
+    inset -1px -1px 0 #ffffff,
+    inset 2px 2px 0 #808080,
+    inset -2px -2px 0 #dfdfdf !important;
+}
+body.pl-theme-win95-classic .chip.active,
+body.pl-theme-win95-classic .settings-nav-btn.active {
+  background: #000080 !important;
+  color: #ffffff !important;
+}
+body.pl-theme-win95-classic .btn-primary:focus-visible,
+body.pl-theme-win95-classic .btn-secondary:focus-visible {
+  outline: 1px dotted #000000 !important;
+  outline-offset: -4px !important;
+}
+
+/* ---------- Classic Windows 95 Window Frames & Blue Titlebars ---------- */
+body.pl-theme-win95-classic .panel,
+body.pl-theme-win95-classic .kpi-card,
+body.pl-theme-win95-classic .pref-card,
+body.pl-theme-win95-classic .pl-card,
+body.pl-theme-win95-classic .empty-state {
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  border: none !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080 !important;
+}
+
+body.pl-theme-win95-classic .panel-header {
+  background: linear-gradient(90deg, #000080 0%, #1084d0 100%) !important;
+  color: #ffffff !important;
+  margin: -15px -15px 14px -15px;
+  padding: 6px 66px 6px 10px !important;
+  border: none !important;
+  position: relative;
+}
+body.pl-theme-win95-classic .panel-header::after {
+  content: "_  □  ×";
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #000000;
+  background: #c0c0c0;
+  padding: 1px 5px;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080;
+  pointer-events: none;
+}
+body.pl-theme-win95-classic .panel-header h2,
+body.pl-theme-win95-classic .panel-header h3 {
+  color: #ffffff !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+}
+body.pl-theme-win95-classic .panel-header p {
+  color: #dbeafe !important;
+  font-size: 11px !important;
+}
+
+body.pl-theme-win95-classic .kpi-value {
+  color: #000080 !important;
+  font-weight: 700 !important;
+}
+body.pl-theme-win95-classic .kpi-label {
+  color: #222222 !important;
+}
+
+body.pl-theme-win95-classic .mini-row,
+body.pl-theme-win95-classic .cat-stat-card {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: none !important;
+  box-shadow:
+    inset 1px 1px 0 #808080,
+    inset -1px -1px 0 #ffffff,
+    inset 2px 2px 0 #000000,
+    inset -2px -2px 0 #dfdfdf !important;
+}
+body.pl-theme-win95-classic .mini-row:hover,
+body.pl-theme-win95-classic .cat-stat-card:hover {
+  background: #e6eefc !important;
+  transform: none !important;
+}
+
+/* ---------- Library Cards (Win95 Folder Window Cards) ---------- */
+body.pl-theme-win95-classic .media-card {
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  border: none !important;
+  padding: 4px !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080 !important;
+  transition: none !important;
+}
+body.pl-theme-win95-classic .media-card:hover {
+  transform: none !important;
+  outline: 2px solid #000080;
+}
+body.pl-theme-win95-classic .card-cover {
+  box-shadow:
+    inset 1px 1px 0 #808080,
+    inset -1px -1px 0 #ffffff;
+}
+body.pl-theme-win95-classic .card-title {
+  color: #000000 !important;
+  font-weight: 700 !important;
+}
+body.pl-theme-win95-classic .card-platform-chip {
+  background: #000080 !important;
+  color: #ffffff !important;
+  border: none !important;
+}
+body.pl-theme-win95-classic .card-genre-pill {
+  background: #dfdfdf !important;
+  color: #000000 !important;
+  border: 1px solid #808080 !important;
+}
+
+/* ---------- Classic Blocky Royal-Blue Setup Progress Bar ---------- */
+body.pl-theme-win95-classic .prog-bar-wrap,
+body.pl-theme-win95-classic .hltb-bar-track {
+  height: 14px !important;
+  background: #ffffff !important;
+  border: none !important;
+  padding: 2px !important;
+  box-shadow:
+    inset 1px 1px 0 #808080,
+    inset -1px -1px 0 #ffffff,
+    inset 2px 2px 0 #000000,
+    inset -2px -2px 0 #dfdfdf !important;
+}
+body.pl-theme-win95-classic .prog-bar-fill,
+body.pl-theme-win95-classic .hltb-bar-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    #000080 0px,
+    #000080 8px,
+    #ffffff 8px,
+    #ffffff 10px
+  ) !important;
+}
+
+/* ---------- Sunken 3D Inputs, Selects & Search ---------- */
+body.pl-theme-win95-classic input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.pl-theme-win95-classic select,
+body.pl-theme-win95-classic textarea,
+body.pl-theme-win95-classic .search-box {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: none !important;
+  box-shadow:
+    inset 1px 1px 0 #808080,
+    inset -1px -1px 0 #ffffff,
+    inset 2px 2px 0 #000000,
+    inset -2px -2px 0 #dfdfdf !important;
+}
+
+/* ---------- Classic Win95 Dialog Modals ---------- */
+body.pl-theme-win95-classic .modal-backdrop {
+  background: rgba(0, 48, 48, 0.55) !important;
+  backdrop-filter: none !important;
+}
+body.pl-theme-win95-classic .modal-card {
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  border: none !important;
+  padding: 3px !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #000000,
+    inset 2px 2px 0 #dfdfdf,
+    inset -2px -2px 0 #808080,
+    6px 6px 0 rgba(0, 0, 0, 0.35) !important;
+}
+body.pl-theme-win95-classic .modal-header,
+body.pl-theme-win95-classic .ep-modal-header {
+  background: linear-gradient(90deg, #000080 0%, #1084d0 100%) !important;
+  color: #ffffff !important;
+  padding: 7px 12px !important;
+  border: none !important;
+}
+body.pl-theme-win95-classic .modal-header h3,
+body.pl-theme-win95-classic .modal-header h2,
+body.pl-theme-win95-classic .ep-modal-header h3 {
+  color: #ffffff !important;
+}
+body.pl-theme-win95-classic .modal-footer {
+  background: #c0c0c0 !important;
+  border-top: 1px solid #808080 !important;
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+
+/* ---------- Explorer Table, Calendar & Win95 Balloon Toast ---------- */
+body.pl-theme-win95-classic .media-table-wrap {
+  background: #ffffff !important;
+  box-shadow:
+    inset 1px 1px 0 #808080,
+    inset -1px -1px 0 #ffffff,
+    inset 2px 2px 0 #000000,
+    inset -2px -2px 0 #dfdfdf !important;
+}
+body.pl-theme-win95-classic .media-table thead th {
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #808080 !important;
+}
+body.pl-theme-win95-classic .cal-day-cell {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid #808080 !important;
+}
+body.pl-theme-win95-classic .cal-day-cell.is-today {
+  background: #000080 !important;
+  color: #ffffff !important;
+}
+body.pl-theme-win95-classic .toast {
+  background: #ffffe1 !important;
+  color: #000000 !important;
+  border: 1px solid #000000 !important;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.3) !important;
+}

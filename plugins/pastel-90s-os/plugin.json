@@ -1,0 +1,61 @@
+{
+  "id": "pastel-90s-os",
+  "name": "Pastel 90s OS (Neo-Brutalist)",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🎀",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "Krem kâğıt pencereler, kalın siyah mürekkep konturlar, sert ofset gölgeler, lila & pembe başlık çubukları, fiziksel basma hissi ve bölümlü kopyalama çubuğuyla tam 90'lar pastel işletim sistemi.",
+  "preview_colors": ["#F7E7C0", "#FFF5D6", "#A88BFA", "#FF9BC9", "#A8DF6E"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#f7e7c0",
+      "--bg-elevated": "#fff5d6",
+      "--bg-card": "#fff8e1",
+      "--bg-card-hover": "#ffefc2",
+      "--bg-input": "#ffffff",
+      "--border": "#18181b",
+      "--border-strong": "#18181b",
+      "--text-main": "#18181b",
+      "--text-muted": "#44403c",
+      "--text-dim": "#78716c",
+      "--accent": "#a88bfa",
+      "--accent-2": "#ff9bc9",
+      "--accent-glow": "rgba(168, 139, 250, 0.35)",
+      "--success": "#65a30d",
+      "--warning": "#d97706",
+      "--danger": "#e11d48",
+      "--info": "#7c3aed",
+      "--radius-sm": "6px",
+      "--radius-md": "8px",
+      "--radius-lg": "10px",
+      "--shadow-lg": "6px 6px 0 #18181b"
+    },
+    "font_family": "'Trebuchet MS', 'Segoe UI', system-ui, sans-serif"
+  },
+  "categories": {
+    "game": { "icon": "👾", "color": "#7c3aed" },
+    "movie": { "icon": "🎞️", "color": "#ec4899" },
+    "series": { "icon": "📺", "color": "#8b5cf6" },
+    "anime": { "icon": "🌸", "color": "#f43f5e" },
+    "manga": { "icon": "📔", "color": "#d97706" },
+    "book": { "icon": "💾", "color": "#65a30d" }
+  },
+  "presets": {
+    "award_templates": {
+      "pastel_90s_cozy": {
+        "label": "90s Pastel & Cozy Ödülleri",
+        "items": [
+          { "icon": "🎀", "title": "En Tatlı & Huzurlu Sanat Tarzı" },
+          { "icon": "💾", "title": "En Nostaljik 90'lar Hissi" },
+          { "icon": "🎵", "title": "En İyi Lo-Fi / Rahatlatıcı Müzik" },
+          { "icon": "🌟", "title": "Yılın En Sıcak Karakter Kadrosu" },
+          { "icon": "📔", "title": "Tek Oturuşta Biten Favori Hikaye" }
+        ]
+      }
+    }
+  }
+}

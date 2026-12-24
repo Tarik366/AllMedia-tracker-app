@@ -1,0 +1,288 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: P31 Yeşil Fosfor CRT Monitör
+   Referans: Zümrüt yeşil fosfor vektör ekran, ince scanline,
+   kavisli monitör kenar vinyeti, osiloskop ızgaralı barlar ve
+   özel içi boş yeşil vektör imleç.
+   ============================================================ */
+
+@keyframes p31Pulse {
+  0%, 100% { opacity: 0.96; }
+  50% { opacity: 1; }
+}
+
+body.pl-theme-crt-p31-green {
+  background-color: #020b05 !important;
+  background-image:
+    linear-gradient(rgba(51, 255, 102, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(51, 255, 102, 0.035) 1px, transparent 1px),
+    radial-gradient(ellipse 80% 70% at 50% 45%, rgba(20, 120, 50, 0.18) 0%, #020b05 78%) !important;
+  background-size: 28px 28px, 28px 28px, 100% 100% !important;
+  background-attachment: fixed !important;
+  color: #b8ffca !important;
+  cursor: url("/api/plugins/crt-p31-green/assets/assets/cursor-green.svg") 3 2, auto;
+}
+
+/* Balanced Scanlines + Curved CRT Monitor Bezel Vignette */
+body.pl-theme-crt-p31-green::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.22) 0px,
+      rgba(0, 0, 0, 0.22) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse 92% 90% at 50% 50%, transparent 66%, rgba(0, 0, 0, 0.62) 100%);
+  box-shadow: inset 0 0 36px rgba(51, 255, 102, 0.12), inset 0 0 80px rgba(0, 0, 0, 0.72);
+  animation: p31Pulse 6s ease-in-out infinite;
+}
+
+html[data-reduce-motion="1"] body.pl-theme-crt-p31-green::after {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.pl-theme-crt-p31-green::after {
+    animation: none !important;
+  }
+}
+
+/* ---------- Phosphor Scrollbar ---------- */
+body.pl-theme-crt-p31-green ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+body.pl-theme-crt-p31-green ::-webkit-scrollbar-track {
+  background: #020b05;
+  border-left: 1px solid rgba(51, 255, 102, 0.28);
+}
+body.pl-theme-crt-p31-green ::-webkit-scrollbar-thumb {
+  background: rgba(51, 255, 102, 0.35);
+  border: 1px solid #33ff66;
+}
+body.pl-theme-crt-p31-green ::-webkit-scrollbar-thumb:hover {
+  background: rgba(51, 255, 102, 0.6);
+}
+
+/* ---------- Sidebar & Topbar HUD ---------- */
+body.pl-theme-crt-p31-green .sidebar {
+  background: rgba(3, 15, 7, 0.96) !important;
+  border-right: 2px solid rgba(51, 255, 102, 0.55) !important;
+  box-shadow: inset -4px 0 18px rgba(51, 255, 102, 0.08);
+}
+
+body.pl-theme-crt-p31-green .brand-title,
+body.pl-theme-crt-p31-green .page-title,
+body.pl-theme-crt-p31-green .kpi-value {
+  background: none !important;
+  -webkit-text-fill-color: #33ff66 !important;
+  color: #33ff66 !important;
+  text-shadow: 0 0 8px rgba(51, 255, 102, 0.52);
+  letter-spacing: 0.03em;
+}
+
+body.pl-theme-crt-p31-green .btn-add-main {
+  background: rgba(51, 255, 102, 0.14) !important;
+  color: #33ff66 !important;
+  border: 1.5px solid #33ff66 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-shadow: 0 0 6px rgba(51, 255, 102, 0.45);
+  box-shadow: inset 0 0 12px rgba(51, 255, 102, 0.16), 0 0 14px rgba(51, 255, 102, 0.18) !important;
+}
+body.pl-theme-crt-p31-green .btn-add-main:hover {
+  background: #33ff66 !important;
+  color: #020b05 !important;
+  text-shadow: none !important;
+}
+
+body.pl-theme-crt-p31-green .nav-group-label,
+body.pl-theme-crt-p31-green .nav-group-toggle {
+  color: #33ff66 !important;
+  letter-spacing: 0.1em;
+  opacity: 0.78;
+}
+
+body.pl-theme-crt-p31-green .nav-item {
+  color: #7bf29b !important;
+  border: 1px solid transparent !important;
+}
+body.pl-theme-crt-p31-green .nav-item:hover {
+  background: rgba(51, 255, 102, 0.1) !important;
+  border-color: rgba(51, 255, 102, 0.4) !important;
+  color: #b8ffca !important;
+}
+body.pl-theme-crt-p31-green .nav-item.active {
+  background: rgba(51, 255, 102, 0.18) !important;
+  color: #33ff66 !important;
+  border: 1px solid #33ff66 !important;
+  text-shadow: 0 0 7px rgba(51, 255, 102, 0.55);
+  box-shadow: inset 0 0 12px rgba(51, 255, 102, 0.18) !important;
+}
+body.pl-theme-crt-p31-green .nav-badge {
+  background: #020b05 !important;
+  color: #33ff66 !important;
+  border: 1px solid rgba(51, 255, 102, 0.6) !important;
+}
+
+body.pl-theme-crt-p31-green .topbar {
+  background: rgba(3, 15, 7, 0.94) !important;
+  border-bottom: 2px solid rgba(51, 255, 102, 0.5) !important;
+}
+
+/* ---------- Vector Double-Frame HUD Panels & Cards ---------- */
+body.pl-theme-crt-p31-green .panel,
+body.pl-theme-crt-p31-green .kpi-card,
+body.pl-theme-crt-p31-green .pref-card,
+body.pl-theme-crt-p31-green .pl-card,
+body.pl-theme-crt-p31-green .empty-state {
+  background: rgba(5, 22, 10, 0.92) !important;
+  border: 1.5px solid rgba(51, 255, 102, 0.58) !important;
+  box-shadow:
+    inset 0 0 0 3px rgba(2, 11, 5, 0.95),
+    inset 0 0 0 4px rgba(51, 255, 102, 0.18),
+    0 0 18px rgba(51, 255, 102, 0.09) !important;
+}
+
+body.pl-theme-crt-p31-green .panel-header {
+  border-bottom: 1px solid rgba(51, 255, 102, 0.42) !important;
+  padding-bottom: 10px;
+}
+body.pl-theme-crt-p31-green .panel-header h2,
+body.pl-theme-crt-p31-green .panel-header h3 {
+  color: #33ff66 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-shadow: 0 0 6px rgba(51, 255, 102, 0.42);
+}
+
+body.pl-theme-crt-p31-green .mini-row,
+body.pl-theme-crt-p31-green .cat-stat-card {
+  background: rgba(3, 16, 8, 0.9) !important;
+  border: 1px solid rgba(51, 255, 102, 0.35) !important;
+}
+body.pl-theme-crt-p31-green .mini-row:hover,
+body.pl-theme-crt-p31-green .cat-stat-card:hover {
+  border-color: #33ff66 !important;
+  box-shadow: 0 0 14px rgba(51, 255, 102, 0.2) !important;
+}
+
+/* ---------- Library Cards (Clear Full-Color Covers + Green Vector Frame) ---------- */
+body.pl-theme-crt-p31-green .media-card {
+  background: #04160a !important;
+  border: 1.5px solid rgba(51, 255, 102, 0.45) !important;
+  box-shadow: 0 0 14px rgba(51, 255, 102, 0.08) !important;
+}
+body.pl-theme-crt-p31-green .media-card:hover {
+  border-color: #33ff66 !important;
+  box-shadow: 0 0 22px rgba(51, 255, 102, 0.28), inset 0 0 14px rgba(51, 255, 102, 0.12) !important;
+}
+body.pl-theme-crt-p31-green .card-cover {
+  border-bottom: 1.5px solid rgba(51, 255, 102, 0.48) !important;
+}
+body.pl-theme-crt-p31-green .card-title {
+  color: #c8ffd6 !important;
+}
+body.pl-theme-crt-p31-green .card-platform-chip,
+body.pl-theme-crt-p31-green .card-genre-pill {
+  background: rgba(51, 255, 102, 0.1) !important;
+  color: #33ff66 !important;
+  border: 1px solid rgba(51, 255, 102, 0.42) !important;
+}
+
+/* ---------- Oscilloscope Gridline Progress Bars ---------- */
+body.pl-theme-crt-p31-green .prog-bar-wrap,
+body.pl-theme-crt-p31-green .hltb-bar-track {
+  height: 10px !important;
+  background: #020b05 !important;
+  border: 1px solid rgba(51, 255, 102, 0.55) !important;
+}
+body.pl-theme-crt-p31-green .prog-bar-fill,
+body.pl-theme-crt-p31-green .hltb-bar-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    #33ff66 0px,
+    #33ff66 5px,
+    #0a3b1a 5px,
+    #0a3b1a 7px
+  ) !important;
+  box-shadow: 0 0 10px rgba(51, 255, 102, 0.55);
+}
+
+/* ---------- Buttons, Chips & Inputs ---------- */
+body.pl-theme-crt-p31-green .btn-primary,
+body.pl-theme-crt-p31-green .btn-secondary,
+body.pl-theme-crt-p31-green .btn-ghost,
+body.pl-theme-crt-p31-green .chip,
+body.pl-theme-crt-p31-green .settings-nav-btn,
+body.pl-theme-crt-p31-green .mode-pill-btn {
+  background: rgba(5, 24, 11, 0.92) !important;
+  color: #33ff66 !important;
+  border: 1px solid rgba(51, 255, 102, 0.5) !important;
+}
+body.pl-theme-crt-p31-green .btn-primary,
+body.pl-theme-crt-p31-green .chip.active,
+body.pl-theme-crt-p31-green .settings-nav-btn.active {
+  background: #33ff66 !important;
+  color: #020b05 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 12px rgba(51, 255, 102, 0.45) !important;
+}
+body.pl-theme-crt-p31-green .btn-secondary:hover,
+body.pl-theme-crt-p31-green .btn-ghost:hover,
+body.pl-theme-crt-p31-green .chip:hover {
+  background: rgba(51, 255, 102, 0.18) !important;
+  border-color: #33ff66 !important;
+}
+
+body.pl-theme-crt-p31-green input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.pl-theme-crt-p31-green select,
+body.pl-theme-crt-p31-green textarea,
+body.pl-theme-crt-p31-green .search-box {
+  background: #020d06 !important;
+  color: #b8ffca !important;
+  border: 1px solid rgba(51, 255, 102, 0.55) !important;
+}
+body.pl-theme-crt-p31-green input:focus,
+body.pl-theme-crt-p31-green select:focus,
+body.pl-theme-crt-p31-green textarea:focus {
+  border-color: #33ff66 !important;
+  box-shadow: 0 0 12px rgba(51, 255, 102, 0.35) !important;
+}
+
+/* ---------- Modals, Tables, Calendar & Toast ---------- */
+body.pl-theme-crt-p31-green .modal-card {
+  background: #031107 !important;
+  border: 2px solid #33ff66 !important;
+  box-shadow: 0 0 34px rgba(51, 255, 102, 0.25), inset 0 0 18px rgba(51, 255, 102, 0.08) !important;
+}
+body.pl-theme-crt-p31-green .modal-header,
+body.pl-theme-crt-p31-green .ep-modal-header {
+  background: rgba(51, 255, 102, 0.12) !important;
+  border-bottom: 1.5px solid #33ff66 !important;
+  color: #33ff66 !important;
+}
+body.pl-theme-crt-p31-green .media-table thead th {
+  background: rgba(51, 255, 102, 0.14) !important;
+  color: #33ff66 !important;
+  border-bottom: 1.5px solid #33ff66 !important;
+  text-transform: uppercase;
+}
+body.pl-theme-crt-p31-green .cal-day-cell {
+  background: #031107 !important;
+  border: 1px solid rgba(51, 255, 102, 0.28) !important;
+}
+body.pl-theme-crt-p31-green .cal-day-cell.is-today {
+  border-color: #33ff66 !important;
+  box-shadow: inset 0 0 12px rgba(51, 255, 102, 0.35) !important;
+}
+body.pl-theme-crt-p31-green .toast {
+  background: #031509 !important;
+  color: #33ff66 !important;
+  border: 1.5px solid #33ff66 !important;
+  box-shadow: 0 0 18px rgba(51, 255, 102, 0.32) !important;
+}

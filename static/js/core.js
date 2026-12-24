@@ -43,6 +43,7 @@ function getPriorityMeta(prio) {
 }
 
 const MONTHS_TR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const DEFAULT_TIERS = [
   { id: "S", label: "S", color: "#ff595e" },
@@ -188,6 +189,21 @@ const state = {
   dramaStageFilter: "all",
   editingDramaId: null,
   editingDramaEventId: null,
+
+  // Classic App Preferences & Language (TR / EN)
+  prefs: {
+    language: "tr",
+    theme: "dark",
+    card_density: "normal",
+    font_scale: "normal",
+    reduce_motion: false,
+    startup_view: "dashboard",
+    default_library_mode: "grid",
+    default_library_sort: "updated_desc",
+    date_format: "tr_short",
+    rating_scale: "ten",
+    confirm_delete: true,
+  },
 };
 
 
@@ -217,9 +233,15 @@ function formatDateTR(iso) {
   if (!iso) return "";
   const parts = iso.split("-");
   if (parts.length !== 3) return iso;
-  const mIdx = parseInt(parts[1], 10) - 1;
-  const mName = MONTHS_TR[mIdx] || parts[1];
-  return `${parseInt(parts[2], 10)} ${mName} ${parts[0]}`;
+  const [y, mo, d] = parts;
+  const fmt = state.prefs?.date_format || "tr_short";
+  if (fmt === "iso") return `${y}-${mo}-${d}`;
+  if (fmt === "dmy") return `${d}.${mo}.${y}`;
+  if (fmt === "mdy") return `${mo}/${d}/${y}`;
+  const mIdx = parseInt(mo, 10) - 1;
+  const months = state.prefs?.language === "en" ? MONTHS_EN : MONTHS_TR;
+  const mName = months[mIdx] || mo;
+  return `${parseInt(d, 10)} ${mName} ${y}`;
 }
 
 function formatFlexibleReleaseTR(raw) {
@@ -229,7 +251,8 @@ function formatFlexibleReleaseTR(raw) {
   const mYm = s.match(/^(\d{4})-(\d{2})$/);
   if (mYm) {
     const mIdx = parseInt(mYm[2], 10) - 1;
-    return `${MONTHS_TR[mIdx] || mYm[2]} ${mYm[1]}`;
+    const months = state.prefs?.language === "en" ? MONTHS_EN : MONTHS_TR;
+    return `${months[mIdx] || mYm[2]} ${mYm[1]}`;
   }
   if (/^\d{4}$/.test(s)) return s;
   return s;
@@ -256,9 +279,45 @@ function formatNumber(n) {
   return Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, "");
 }
 
+function formatRatingValue(rating10) {
+  const n = Number(rating10) || 0;
+  if (n <= 0) return "";
+  if (state.prefs?.rating_scale === "five") {
+    const five = Math.round((n / 2) * 100) / 100;
+    return `${Number.isInteger(five) ? five : five.toFixed(2).replace(/0$/, "")}/5`;
+  }
+  return formatNumber(n);
+}
+
+let coreTranslator = null;
+function setCoreTranslator(fn) {
+  coreTranslator = typeof fn === "function" ? fn : null;
+}
+
+function confirmIfEnabled(message) {
+  if (state.prefs && state.prefs.confirm_delete === false) return true;
+  const text = coreTranslator ? coreTranslator(message) : message;
+  return confirm(text);
+}
+
 function getStatusLabel(status, category) {
-  if (status === "in_progress" && CATEGORIES[category]) {
-    return CATEGORIES[category].activeVerb;
+  const en = state.prefs?.language === "en";
+  if (status === "in_progress") {
+    if (en) {
+      if (category === "game") return "Playing";
+      if (category === "manga" || category === "book") return "Reading";
+      return "Watching";
+    }
+    if (CATEGORIES[category]) return CATEGORIES[category].activeVerb;
+  }
+  if (en) {
+    return ({
+      in_progress: "In Progress",
+      completed: "Completed",
+      planned: "Planned",
+      on_hold: "On Hold",
+      dropped: "Dropped",
+    })[status] || status;
   }
   return STATUS_META[status]?.label || status;
 }
@@ -405,7 +464,7 @@ function toast(msg, type = "info") {
   const wrap = $("#toastContainer");
   const el = document.createElement("div");
   el.className = `toast ${type}`;
-  el.textContent = msg;
+  el.textContent = coreTranslator ? coreTranslator(msg) : msg;
   wrap.appendChild(el);
   setTimeout(() => {
     el.style.opacity = "0";
@@ -480,11 +539,13 @@ function renderTimestampNotesHtml(notes, sourceUrl) {
   if (!notes) return "";
   const escaped = esc(notes);
   if (!sourceUrl) return escaped.replace(/\n/g, "<br/>");
+  const en = state.prefs?.language === "en";
   return escaped
     .replace(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/g, (match) => {
       const secs = parseTimestampToSec(match);
       const jumpUrl = buildYoutubeTimestampUrl(sourceUrl, secs);
-      return `<button type="button" class="ts-chip" data-yt-open="${esc(jumpUrl)}" title="${match} saniyesinde YouTube'da aç">⏱️ ${match} ↗</button>`;
+      const tip = en ? `Open on YouTube at ${match}` : `${match} saniyesinde YouTube'da aç`;
+      return `<button type="button" class="ts-chip" data-yt-open="${esc(jumpUrl)}" title="${tip}">⏱️ ${match} ↗</button>`;
     })
     .replace(/\n/g, "<br/>");
 }
@@ -507,16 +568,20 @@ function appendQuickTag(inputSel, tag) {
 
 function formatReleaseBadgeHtml(item) {
   if (!item || !item.release_date) return "";
+  const en = state.prefs?.language === "en";
   const src = item.release_source ? ` · ${esc(item.release_source)}` : "";
   if (item.release_date_kind === "next_episode") {
-    const lbl = item.release_date_label ? `${esc(item.release_date_label)}: ` : "Sıradaki bölüm: ";
+    const lbl = item.release_date_label
+      ? `${esc(item.release_date_label)}: `
+      : (en ? "Next episode: " : "Sıradaki bölüm: ");
     return `<span class="rel-date-badge next-ep">📺 ${lbl}${esc(formatDateTR(item.release_date))}${src}</span>`;
   }
   if (item.release_date_exact) {
     return `<span class="rel-date-badge exact">📅 ${esc(formatDateTR(item.release_date))}${src}</span>`;
   }
   const approxLbl = item.release_date_label || formatDateTR(item.release_date);
-  return `<span class="rel-date-badge approx">📅 ~${esc(approxLbl)} (Tahmini)${src}</span>`;
+  const estLbl = en ? "Estimated" : "Tahmini";
+  return `<span class="rel-date-badge approx">📅 ~${esc(approxLbl)} (${estLbl})${src}</span>`;
 }
 
 function appendReleaseDateNote(textareaEl, item) {
@@ -555,6 +620,9 @@ export {
   calcDaysBetween,
   entryYear,
   formatNumber,
+  formatRatingValue,
+  setCoreTranslator,
+  confirmIfEnabled,
   getStatusLabel,
   getInitials,
   hashTitle,

@@ -924,3 +924,61 @@ def load_browser_settings(conn: sqlite3.Connection | None = None) -> dict[str, A
         return sanitize_browser_settings(json.loads(row["value_json"]))
     except Exception:
         return dict(config.DEFAULT_BROWSER_SETTINGS)
+
+
+def sanitize_app_preferences(raw: Any) -> dict[str, Any]:
+    cfg = dict(config.DEFAULT_APP_PREFERENCES)
+    if not isinstance(raw, dict):
+        return cfg
+
+    lang = str(raw.get("language") or cfg["language"]).strip().lower()
+    cfg["language"] = lang if lang in ("tr", "en") else "tr"
+
+    theme = str(raw.get("theme") or cfg["theme"]).strip().lower()
+    cfg["theme"] = theme if theme in ("dark", "oled", "light") else "dark"
+
+    dens = str(raw.get("card_density") or cfg["card_density"]).strip().lower()
+    cfg["card_density"] = dens if dens in ("compact", "normal", "comfortable") else "normal"
+
+    fscale = str(raw.get("font_scale") or cfg["font_scale"]).strip().lower()
+    cfg["font_scale"] = fscale if fscale in ("small", "normal", "large") else "normal"
+
+    cfg["reduce_motion"] = bool(raw.get("reduce_motion", cfg["reduce_motion"]))
+
+    sview = str(raw.get("startup_view") or cfg["startup_view"]).strip().lower()
+    cfg["startup_view"] = sview if sview in ("dashboard", "library", "calendar", "dramas", "youtube") else "dashboard"
+
+    lmode = str(raw.get("default_library_mode") or cfg["default_library_mode"]).strip().lower()
+    cfg["default_library_mode"] = lmode if lmode in ("grid", "table") else "grid"
+
+    lsort = str(raw.get("default_library_sort") or cfg["default_library_sort"]).strip().lower()
+    valid_sorts = {"updated_desc", "end_desc", "start_desc", "rating_desc", "priority_desc", "title_asc", "progress_desc"}
+    cfg["default_library_sort"] = lsort if lsort in valid_sorts else "updated_desc"
+
+    dfmt = str(raw.get("date_format") or cfg["date_format"]).strip().lower()
+    cfg["date_format"] = dfmt if dfmt in ("tr_short", "dmy", "mdy", "iso") else "tr_short"
+
+    rscale = str(raw.get("rating_scale") or cfg["rating_scale"]).strip().lower()
+    cfg["rating_scale"] = rscale if rscale in ("ten", "five") else "ten"
+
+    cfg["confirm_delete"] = bool(raw.get("confirm_delete", cfg["confirm_delete"]))
+    return cfg
+
+
+def load_app_preferences(conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    if conn is None:
+        with DB_LOCK:
+            c = get_db()
+            try:
+                return load_app_preferences(c)
+            finally:
+                c.close()
+    row = conn.execute(
+        "SELECT value_json FROM settings WHERE setting_key = 'app_preferences'"
+    ).fetchone()
+    if not row:
+        return dict(config.DEFAULT_APP_PREFERENCES)
+    try:
+        return sanitize_app_preferences(json.loads(row["value_json"]))
+    except Exception:
+        return dict(config.DEFAULT_APP_PREFERENCES)

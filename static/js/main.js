@@ -15,7 +15,8 @@ import { loadDramas, renderDramasView, openDramaDetail, closeDramaModal, closeDr
 import { loadAndRenderTierList, hideQuickTierPopover, bindTierListEvents } from "./tierlist.js";
 import { loadAndRenderAwards, closeAwardModal, bindAwardsEvents } from "./awards.js";
 import { loadAndRenderCalendar, closeCalendarEventModal, bindCalendarEvents } from "./calendar.js";
-import { loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
+import { loadAppPreferences, loadEpisodeSettings, loadMalSyncStatus, runMalAutoSyncIfEnabled, loadCoverSettingsAndAudit, loadBrowserSettings, loadCloudBackupSettings, runAutoCloudBackupIfEnabled, loadSystemLogs, updateMissingReleaseDatesUi, seedSampleData, launchDesktopWidget, bindSettingsEvents } from "./settings.js";
+import { applyLanguageToDom } from "./i18n.js";
 import { initPluginsRuntime, loadPluginsManager, bindPluginEvents, closeThemeBuilderModal, closePluginConfigModal, closePluginReportModal } from "./plugins.js";
 
 async function loadEntries() {
@@ -228,6 +229,7 @@ function renderCurrentView() {
   else if (state.currentView === "dramas") renderDramasView();
   else if (state.currentView === "stats") renderStats();
   else if (state.currentView === "settings") {
+    loadAppPreferences();
     renderSearchEnginesSettings();
     loadMalSyncStatus();
     loadPluginsManager();
@@ -237,6 +239,9 @@ function renderCurrentView() {
     loadCloudBackupSettings();
     loadSystemLogs();
     updateMissingReleaseDatesUi();
+  }
+  if (state.prefs?.language === "en") {
+    applyLanguageToDom("en");
   }
 }
 
@@ -249,6 +254,7 @@ Object.assign(actions, {
   loadSearchEngines,
   loadEpisodeSettings,
   switchView,
+  renderCurrentView,
   updateSidebarBadges,
   getAvailableYears,
   openEntryModal,
@@ -476,11 +482,17 @@ async function init() {
   bindPluginEvents();
 
   try {
+    const prefs = await loadAppPreferences();
+    if (prefs?.default_library_mode) state.libraryMode = prefs.default_library_mode;
+    if (prefs?.default_library_sort) state.librarySort = prefs.default_library_sort;
     await initPluginsRuntime();
     await loadSearchEngines();
     await loadGifs();
     await loadDramas();
     await loadEntries();
+    if (prefs?.startup_view && prefs.startup_view !== "dashboard") {
+      switchView(prefs.startup_view, prefs.startup_view === "library" ? "all" : null);
+    }
     // Optional non-blocking MAL auto-sync & opt-in cloud auto-backup on app start
     runMalAutoSyncIfEnabled();
     runAutoCloudBackupIfEnabled();

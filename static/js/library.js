@@ -4,7 +4,7 @@
 
 import {
   CATEGORIES, getPriorityMeta, state, $, $$, esc, todayStr, formatDateTR, formatFlexibleReleaseTR, calcDaysBetween,
-  entryYear, formatNumber, getStatusLabel, resolveCoverSrc, renderPosterHtml, healEntryCoverInDom,
+  entryYear, formatNumber, formatRatingValue, confirmIfEnabled, getStatusLabel, resolveCoverSrc, renderPosterHtml, healEntryCoverInDom,
   formatReleaseBadgeHtml, appendReleaseDateNote, parseTagsList, toast, api, actions,
 } from "./core.js";
 import { renderModalSearchStrip } from "./search_engines.js";
@@ -184,7 +184,7 @@ function renderLibrary() {
                 <td style="color:var(--text-muted)">${formatDateTR(e.start_date) || "—"}</td>
                 <td style="color:var(--text-muted)">${formatDateTR(e.end_date) || "—"}${days ? ` <small style="color:var(--text-dim)">(${days}g)</small>` : ""}</td>
                 <td>${prog}</td>
-                <td>${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : "—"}</td>
+                <td>${e.rating > 0 ? `<span class="rating-badge">★ ${formatRatingValue(e.rating)}</span>` : "—"}</td>
                 <td>
                   <div style="display:flex;gap:4px">
                     ${["series", "anime"].includes(e.category) ? `<button class="btn-secondary btn-xs" data-ep-id="${e.id}" title="Bölümleri Puanla (Isı Haritası)">📊</button>` : ""}
@@ -224,7 +224,7 @@ function renderLibrary() {
           ${renderPosterHtml(e, false, idx < 16)}
           <div class="poster-badges-top">
             <span class="cat-tag">${cat.icon} ${cat.singular}</span>
-            ${e.rating > 0 ? `<span class="rating-badge">★ ${formatNumber(e.rating)}</span>` : ""}
+            ${e.rating > 0 ? `<span class="rating-badge">★ ${formatRatingValue(e.rating)}</span>` : ""}
           </div>
           <span class="poster-status-bar status-${e.status}">${getStatusLabel(e.status, e.category)}</span>
           ${["series", "anime"].includes(e.category) ? `<button class="poster-ep-btn" data-ep-id="${e.id}" title="Bölümleri Puanla (Isı Haritası)">📊${e.episode_avg_rating > 0 ? ` ${formatNumber(e.episode_avg_rating)}` : ""}</button>` : ""}
@@ -730,7 +730,7 @@ async function saveEntryFromModal(ev) {
 async function deleteEditingEntry() {
   if (!state.editingId) return;
   const entry = state.entries.find((e) => e.id === state.editingId);
-  if (!confirm(`"${entry?.title || "Bu kayıt"}" kalıcı olarak silinsin mi?`)) return;
+  if (!confirmIfEnabled(`"${entry?.title || "Bu kayıt"}" kalıcı olarak silinsin mi?`)) return;
   try {
     await api(`/api/entries/${state.editingId}`, { method: "DELETE" });
     toast("Kayıt silindi.", "info");

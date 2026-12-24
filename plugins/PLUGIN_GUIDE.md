@@ -92,3 +92,23 @@ def on_unload(ctx):
 - `entry_deleted(entry_id, ctx)`
 - `sync_completed(source, stats, ctx)`
 - `search_results(category, query, results, ctx) -> list`
+
+---
+
+## 3) Gelişmiş Harici `style.css` & Vitrin Teması Mimarisi
+
+Büyük ve kapsamlı temalarda CSS'i tek satıra sıkıştırmak yerine klasör tabanlı kozmetik eklenti oluşturabilirsin:
+
+```
+data/plugins/benim-retro-temam/
+├── plugin.json      # "css_files": ["style.css"], "showcase": true
+├── style.css        # 60 KB'a kadar tam kapsamlı özel CSS
+└── assets/
+    └── cursor.svg   # /api/plugins/<id>/assets/assets/cursor.svg olarak sunulur
+```
+
+### Temiz Kapsam & İpuçları
+- Aktif kozmetik tema `body.pl-theme-<eklenti-id>` sınıfını otomatik alır; tüm kurallarını bu sınıfla başlattığında tema kapatıldığı anda sıfır stil artığı kalır.
+- Animasyon/CRT titremesi kullanıyorsan `html[data-reduce-motion="1"]` ve `@media (prefers-reduced-motion: reduce)` kurallarına saygı göster.
+- Ayarlar → Eklentiler'den **⬇️ JSON** tıklandığında harici `style.css` dosyası otomatik olarak tek-dosya `.json` içine gömülüp paylaşılabilir hale gelir.
+- **Hazır Referans Şablonlar:** `plugins/pastel-90s-os/`, `plugins/win95-classic/`, `plugins/crt-p31-green/` ve `plugins/amber-mainframe/` klasörlerini inceleyerek 3B bevel pencereler, CRT tarama çizgileri, bölümlü ilerleme çubukları ve özel SVG imleçlerin nasıl yapıldığını görebilirsin.

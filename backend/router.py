@@ -184,6 +184,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_get_cover_settings()
             elif path == "/api/settings/browsers":
                 self.handle_get_browser_settings()
+            elif path == "/api/settings/preferences":
+                self.send_json({"preferences": db.load_app_preferences()})
             elif path == "/api/covers/audit":
                 self.send_json({"ok": True, **search.audit_library_covers()})
             elif path == "/api/sync/mal/status":
@@ -598,6 +600,27 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_save_cover_settings(self.read_json_body())
             elif path == "/api/settings/browsers":
                 self.handle_save_browser_settings(self.read_json_body())
+            elif path == "/api/settings/preferences":
+                body = self.read_json_body()
+                cleaned = db.sanitize_app_preferences(body.get("preferences", body))
+                ts = db.now_iso()
+                with db.DB_LOCK:
+                    conn = db.get_db()
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO settings (setting_key, value_json, updated_at)
+                            VALUES ('app_preferences', ?, ?)
+                            ON CONFLICT(setting_key) DO UPDATE SET
+                                value_json = excluded.value_json,
+                                updated_at = excluded.updated_at
+                            """,
+                            (json.dumps(cleaned, ensure_ascii=False), ts),
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self.send_json({"ok": True, "preferences": cleaned})
             elif path == "/api/logs/settings":
                 body = self.read_json_body()
                 saved = app_logger.save_log_settings(body.get("settings", body))

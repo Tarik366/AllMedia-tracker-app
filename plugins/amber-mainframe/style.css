@@ -1,0 +1,308 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: P3 Kehribar Mainframe Terminal
+   Referans: 1980'ler VT220 / Siber-Ana Bilgisayar sıcak kehribar
+   fosforu, kesikli/çift hatlı ASCII paneller, yanıp sönen blok
+   imleç, köşeli parantezli kontroller ve bloklu ilerleme barı.
+   ============================================================ */
+
+@keyframes amberCursorBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+body.pl-theme-amber-mainframe {
+  background-color: #090602 !important;
+  background-image:
+    radial-gradient(ellipse 85% 70% at 50% 42%, rgba(160, 95, 0, 0.14) 0%, #090602 78%) !important;
+  background-attachment: fixed !important;
+  color: #ffe3a3 !important;
+  font-variant-numeric: tabular-nums;
+  cursor: url("/api/plugins/amber-mainframe/assets/assets/cursor-amber.svg") 3 2, auto;
+}
+
+/* Balanced Warm Amber Scanlines + CRT Glass Vignette */
+body.pl-theme-amber-mainframe::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.24) 0px,
+      rgba(0, 0, 0, 0.24) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse 92% 90% at 50% 50%, transparent 66%, rgba(0, 0, 0, 0.68) 100%);
+  box-shadow: inset 0 0 38px rgba(255, 176, 0, 0.1), inset 0 0 85px rgba(0, 0, 0, 0.78);
+}
+
+/* ---------- Amber Mainframe Scrollbar ---------- */
+body.pl-theme-amber-mainframe ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+body.pl-theme-amber-mainframe ::-webkit-scrollbar-track {
+  background: #090602;
+  border-left: 1px dashed rgba(255, 176, 0, 0.35);
+}
+body.pl-theme-amber-mainframe ::-webkit-scrollbar-thumb {
+  background: rgba(255, 176, 0, 0.36);
+  border: 1px solid #ffb000;
+}
+body.pl-theme-amber-mainframe ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 176, 0, 0.65);
+}
+
+/* ---------- Sidebar & Blinking Terminal Cursor ---------- */
+body.pl-theme-amber-mainframe .sidebar {
+  background: rgba(12, 8, 3, 0.97) !important;
+  border-right: 2px double rgba(255, 176, 0, 0.62) !important;
+}
+
+body.pl-theme-amber-mainframe .brand-title,
+body.pl-theme-amber-mainframe .page-title,
+body.pl-theme-amber-mainframe .kpi-value {
+  background: none !important;
+  -webkit-text-fill-color: #ffb000 !important;
+  color: #ffb000 !important;
+  text-shadow: 0 0 8px rgba(255, 176, 0, 0.48);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+body.pl-theme-amber-mainframe .page-title::after {
+  content: " ▌";
+  color: #ffb000;
+  animation: amberCursorBlink 1.1s steps(1, end) infinite;
+}
+
+html[data-reduce-motion="1"] body.pl-theme-amber-mainframe .page-title::after,
+html[data-reduce-motion="1"] body.pl-theme-amber-mainframe .nav-item.active::after {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.pl-theme-amber-mainframe .page-title::after,
+  body.pl-theme-amber-mainframe .nav-item.active::after {
+    animation: none !important;
+  }
+}
+
+body.pl-theme-amber-mainframe .btn-add-main {
+  background: rgba(255, 176, 0, 0.14) !important;
+  color: #ffb000 !important;
+  border: 1.5px solid #ffb000 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-shadow: 0 0 6px rgba(255, 176, 0, 0.45);
+  box-shadow: inset 0 0 12px rgba(255, 176, 0, 0.15) !important;
+}
+body.pl-theme-amber-mainframe .btn-add-main:hover {
+  background: #ffb000 !important;
+  color: #090602 !important;
+  text-shadow: none !important;
+}
+
+body.pl-theme-amber-mainframe .nav-group-label,
+body.pl-theme-amber-mainframe .nav-group-toggle {
+  color: #ffb000 !important;
+  letter-spacing: 0.12em;
+  border-bottom: 1px dashed rgba(255, 176, 0, 0.25);
+  padding-bottom: 4px;
+}
+
+body.pl-theme-amber-mainframe .nav-item {
+  color: #e6b85c !important;
+  border: 1px solid transparent !important;
+}
+body.pl-theme-amber-mainframe .nav-item:hover {
+  background: rgba(255, 176, 0, 0.11) !important;
+  border-color: rgba(255, 176, 0, 0.42) !important;
+  color: #ffe3a3 !important;
+}
+body.pl-theme-amber-mainframe .nav-item.active {
+  background: rgba(255, 176, 0, 0.2) !important;
+  color: #ffb000 !important;
+  border: 1px solid #ffb000 !important;
+  text-shadow: 0 0 7px rgba(255, 176, 0, 0.5);
+}
+body.pl-theme-amber-mainframe .nav-item.active::after {
+  content: "▌";
+  margin-left: 6px;
+  font-size: 11px;
+  color: #ffb000;
+  animation: amberCursorBlink 1.1s steps(1, end) infinite;
+}
+body.pl-theme-amber-mainframe .nav-badge {
+  background: #090602 !important;
+  color: #ffb000 !important;
+  border: 1px solid rgba(255, 176, 0, 0.65) !important;
+}
+
+body.pl-theme-amber-mainframe .topbar {
+  background: rgba(12, 8, 3, 0.95) !important;
+  border-bottom: 2px double rgba(255, 176, 0, 0.55) !important;
+}
+
+/* ---------- Mainframe ASCII-Style Panels & Telemetry Cards ---------- */
+body.pl-theme-amber-mainframe .panel,
+body.pl-theme-amber-mainframe .kpi-card,
+body.pl-theme-amber-mainframe .pref-card,
+body.pl-theme-amber-mainframe .pl-card,
+body.pl-theme-amber-mainframe .empty-state {
+  background: rgba(18, 12, 4, 0.94) !important;
+  border: 1px solid rgba(255, 176, 0, 0.52) !important;
+  box-shadow:
+    inset 0 0 0 2px rgba(9, 6, 2, 0.95),
+    inset 0 0 0 3px rgba(255, 176, 0, 0.16),
+    0 0 18px rgba(255, 176, 0, 0.08) !important;
+}
+
+body.pl-theme-amber-mainframe .panel-header {
+  border-bottom: 1px dashed rgba(255, 176, 0, 0.48) !important;
+  padding-bottom: 10px;
+}
+body.pl-theme-amber-mainframe .panel-header h2,
+body.pl-theme-amber-mainframe .panel-header h3 {
+  color: #ffb000 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  text-shadow: 0 0 6px rgba(255, 176, 0, 0.4);
+}
+body.pl-theme-amber-mainframe .panel-header h2::before,
+body.pl-theme-amber-mainframe .panel-header h3::before {
+  content: "> ";
+  color: #ff7a00;
+}
+
+body.pl-theme-amber-mainframe .mini-row,
+body.pl-theme-amber-mainframe .cat-stat-card {
+  background: rgba(14, 9, 3, 0.92) !important;
+  border: 1px dashed rgba(255, 176, 0, 0.36) !important;
+}
+body.pl-theme-amber-mainframe .mini-row:hover,
+body.pl-theme-amber-mainframe .cat-stat-card:hover {
+  border-style: solid !important;
+  border-color: #ffb000 !important;
+  box-shadow: 0 0 14px rgba(255, 176, 0, 0.18) !important;
+}
+
+/* ---------- Library Cards (Clear Covers + Amber Mainframe Border) ---------- */
+body.pl-theme-amber-mainframe .media-card {
+  background: #130c04 !important;
+  border: 1px solid rgba(255, 176, 0, 0.45) !important;
+}
+body.pl-theme-amber-mainframe .media-card:hover {
+  border-color: #ffb000 !important;
+  box-shadow: 0 0 20px rgba(255, 176, 0, 0.25) !important;
+}
+body.pl-theme-amber-mainframe .card-cover {
+  border-bottom: 1px dashed rgba(255, 176, 0, 0.5) !important;
+}
+body.pl-theme-amber-mainframe .card-title {
+  color: #ffebc2 !important;
+}
+body.pl-theme-amber-mainframe .card-platform-chip,
+body.pl-theme-amber-mainframe .card-genre-pill {
+  background: rgba(255, 176, 0, 0.12) !important;
+  color: #ffb000 !important;
+  border: 1px solid rgba(255, 176, 0, 0.42) !important;
+}
+
+/* ---------- Terminal Block-Character Progress Bars ---------- */
+body.pl-theme-amber-mainframe .prog-bar-wrap,
+body.pl-theme-amber-mainframe .hltb-bar-track {
+  height: 11px !important;
+  background: #090602 !important;
+  border: 1px solid rgba(255, 176, 0, 0.62) !important;
+  padding: 1px;
+}
+body.pl-theme-amber-mainframe .prog-bar-fill,
+body.pl-theme-amber-mainframe .hltb-bar-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    #ffb000 0px,
+    #ffb000 6px,
+    #090602 6px,
+    #090602 8px
+  ) !important;
+  box-shadow: 0 0 10px rgba(255, 176, 0, 0.48);
+}
+
+/* ---------- Bracketed Terminal Buttons & Inputs ---------- */
+body.pl-theme-amber-mainframe .btn-primary,
+body.pl-theme-amber-mainframe .btn-secondary,
+body.pl-theme-amber-mainframe .btn-ghost,
+body.pl-theme-amber-mainframe .chip,
+body.pl-theme-amber-mainframe .settings-nav-btn,
+body.pl-theme-amber-mainframe .mode-pill-btn {
+  background: rgba(18, 12, 4, 0.94) !important;
+  color: #ffb000 !important;
+  border: 1px solid rgba(255, 176, 0, 0.52) !important;
+  letter-spacing: 0.03em;
+}
+body.pl-theme-amber-mainframe .btn-primary,
+body.pl-theme-amber-mainframe .chip.active,
+body.pl-theme-amber-mainframe .settings-nav-btn.active {
+  background: #ffb000 !important;
+  color: #090602 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 12px rgba(255, 176, 0, 0.42) !important;
+}
+body.pl-theme-amber-mainframe .btn-secondary:hover,
+body.pl-theme-amber-mainframe .btn-ghost:hover,
+body.pl-theme-amber-mainframe .chip:hover {
+  background: rgba(255, 176, 0, 0.18) !important;
+  border-color: #ffb000 !important;
+}
+
+body.pl-theme-amber-mainframe input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.pl-theme-amber-mainframe select,
+body.pl-theme-amber-mainframe textarea,
+body.pl-theme-amber-mainframe .search-box {
+  background: #0b0702 !important;
+  color: #ffe3a3 !important;
+  border: 1px solid rgba(255, 176, 0, 0.52) !important;
+}
+body.pl-theme-amber-mainframe input:focus,
+body.pl-theme-amber-mainframe select:focus,
+body.pl-theme-amber-mainframe textarea:focus {
+  border-color: #ffb000 !important;
+  box-shadow: 0 0 12px rgba(255, 176, 0, 0.35) !important;
+}
+
+/* ---------- Modals, Telemetry Tables, Calendar & Toast ---------- */
+body.pl-theme-amber-mainframe .modal-card {
+  background: #0e0903 !important;
+  border: 2px solid #ffb000 !important;
+  box-shadow: 0 0 34px rgba(255, 176, 0, 0.24), inset 0 0 16px rgba(255, 176, 0, 0.08) !important;
+}
+body.pl-theme-amber-mainframe .modal-header,
+body.pl-theme-amber-mainframe .ep-modal-header {
+  background: rgba(255, 176, 0, 0.14) !important;
+  border-bottom: 1px dashed #ffb000 !important;
+  color: #ffb000 !important;
+}
+body.pl-theme-amber-mainframe .media-table thead th {
+  background: rgba(255, 176, 0, 0.14) !important;
+  color: #ffb000 !important;
+  border-bottom: 1px dashed #ffb000 !important;
+  text-transform: uppercase;
+}
+body.pl-theme-amber-mainframe .cal-day-cell {
+  background: #0e0903 !important;
+  border: 1px dashed rgba(255, 176, 0, 0.28) !important;
+}
+body.pl-theme-amber-mainframe .cal-day-cell.is-today {
+  border-style: solid !important;
+  border-color: #ffb000 !important;
+  box-shadow: inset 0 0 12px rgba(255, 176, 0, 0.35) !important;
+}
+body.pl-theme-amber-mainframe .toast {
+  background: #140d04 !important;
+  color: #ffb000 !important;
+  border: 1.5px solid #ffb000 !important;
+  box-shadow: 0 0 18px rgba(255, 176, 0, 0.3) !important;
+}

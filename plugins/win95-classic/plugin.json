@@ -1,0 +1,61 @@
+{
+  "id": "win95-classic",
+  "name": "Windows 95 / 98 Classic",
+  "version": "1.0.0",
+  "author": "Medya Günlüğü",
+  "icon": "🖥️",
+  "type": "cosmetic",
+  "showcase": true,
+  "exclusive_theme": true,
+  "description": "Klasik camgöbeği masaüstü (#008080), 0px keskin köşeler, çift katmanlı gerçek 3B kabartma/çökme çerçeveler, lacivert pencere başlık çubukları ve bloklu mavi ilerleme çubuğu.",
+  "preview_colors": ["#008080", "#C0C0C0", "#000080", "#1084D0", "#FFFFFF"],
+  "css_files": ["style.css"],
+  "theme": {
+    "variables": {
+      "--bg-base": "#008080",
+      "--bg-elevated": "#c0c0c0",
+      "--bg-card": "#c0c0c0",
+      "--bg-card-hover": "#d4d0c8",
+      "--bg-input": "#ffffff",
+      "--border": "#808080",
+      "--border-strong": "#000000",
+      "--text-main": "#000000",
+      "--text-muted": "#222222",
+      "--text-dim": "#555555",
+      "--accent": "#000080",
+      "--accent-2": "#1084d0",
+      "--accent-glow": "rgba(0, 0, 128, 0.25)",
+      "--success": "#008000",
+      "--warning": "#808000",
+      "--danger": "#800000",
+      "--info": "#000080",
+      "--radius-sm": "0px",
+      "--radius-md": "0px",
+      "--radius-lg": "0px",
+      "--shadow-lg": "none"
+    },
+    "font_family": "'Tahoma', 'MS Sans Serif', 'Segoe UI', sans-serif"
+  },
+  "categories": {
+    "game": { "icon": "🕹️", "color": "#000080" },
+    "movie": { "icon": "🎞️", "color": "#800000" },
+    "series": { "icon": "📺", "color": "#800080" },
+    "anime": { "icon": "💿", "color": "#008080" },
+    "manga": { "icon": "📁", "color": "#808000" },
+    "book": { "icon": "📄", "color": "#008000" }
+  },
+  "presets": {
+    "award_templates": {
+      "win95_pc_classics": {
+        "label": "PC Klasiği & 90'lar Efsane Ödülleri",
+        "items": [
+          { "icon": "💿", "title": "CD-ROM Döneminin En Efsane Yapımı" },
+          { "icon": "🖥️", "title": "En Zamansız Masaüstü Klasiği" },
+          { "icon": "🕹️", "title": "En İyi Retro Oynanış Tasarımı" },
+          { "icon": "🔊", "title": "En Unutulmaz MIDI / Synth Müziği" },
+          { "icon": "💾", "title": "Diskete Sığacak Kadar Saf Başyapıt" }
+        ]
+      }
+    }
+  }
+}

@@ -192,15 +192,17 @@ function unloadPluginUiModule(pluginId) {
 
 async function syncPluginUiModules(bundle) {
   const wantedStyles = bundle?.ui_styles || [];
-  const wantedStyleIds = new Set(wantedStyles.map((s) => s.plugin_id));
+  const wantedStyleKeys = new Set(wantedStyles.map((s) => `${s.plugin_id}:${s.file || s.url}`));
   document.querySelectorAll("link[data-plugin-style]").forEach((el) => {
-    if (!wantedStyleIds.has(el.dataset.pluginStyle)) el.remove();
+    if (!wantedStyleKeys.has(el.dataset.pluginStyleKey || el.dataset.pluginStyle)) el.remove();
   });
   for (const s of wantedStyles) {
-    if (!document.querySelector(`link[data-plugin-style="${s.plugin_id}"]`)) {
+    const skey = `${s.plugin_id}:${s.file || s.url}`;
+    if (!document.querySelector(`link[data-plugin-style-key="${CSS.escape(skey)}"]`)) {
       const link = document.createElement("link");
       link.rel = "stylesheet";
       link.dataset.pluginStyle = s.plugin_id;
+      link.dataset.pluginStyleKey = skey;
       link.href = `${s.url}?t=${Date.now()}`;
       document.head.appendChild(link);
     }
@@ -234,6 +236,24 @@ async function syncPluginUiModules(bundle) {
   }
 }
 
+function syncPluginThemeClasses(bundle) {
+  const ids = Array.isArray(bundle?.active_theme_ids) ? bundle.active_theme_ids : [];
+  for (const cls of Array.from(document.body.classList)) {
+    if (cls.startsWith("pl-theme-")) {
+      document.body.classList.remove(cls);
+    }
+  }
+  for (const id of ids) {
+    const safe = String(id || "").replace(/[^a-z0-9_-]/gi, "");
+    if (safe) document.body.classList.add(`pl-theme-${safe}`);
+  }
+  if (ids.length) {
+    document.documentElement.dataset.pluginThemes = ids.join(" ");
+  } else {
+    delete document.documentElement.dataset.pluginThemes;
+  }
+}
+
 async function applyPluginBundle(bundle, { skipUiModules = false } = {}) {
   let styleEl = document.getElementById("medyaPluginThemeStyle");
   if (!styleEl) {
@@ -242,6 +262,7 @@ async function applyPluginBundle(bundle, { skipUiModules = false } = {}) {
     document.head.appendChild(styleEl);
   }
   styleEl.textContent = buildCosmeticCssText(bundle);
+  syncPluginThemeClasses(bundle);
   applyCategoryOverrides(bundle?.categories);
   applyPresetOverrides(bundle?.presets);
   if (!skipUiModules) {
@@ -299,6 +320,9 @@ function renderPluginsList() {
     const srcPill = p.source === "builtin"
       ? `<span class="pl-pill pl-pill-src">Dahili Örnek</span>`
       : `<span class="pl-pill pl-pill-user">Kullanıcı</span>`;
+    const showcasePill = p.showcase
+      ? `<span class="pl-pill pl-pill-showcase">✨ Vitrin Teması</span>`
+      : "";
     const swatches = (p.cosmetic?.preview_colors || []).length
       ? `<div class="pl-swatches">${p.cosmetic.preview_colors.map((c) => `<span class="pl-swatch" style="background:${esc(c)}" title="${esc(c)}"></span>`).join("")}</div>`
       : "";
@@ -331,7 +355,7 @@ function renderPluginsList() {
             <span class="pl-card-icon">${esc(p.icon || (isPy ? "🐍" : "🎨"))}</span>
             <div>
               <div class="pl-card-name">${esc(p.name)} <small style="color:var(--text-dim);font-weight:500">v${esc(p.version)}</small></div>
-              <div class="pl-card-meta">${typePill}${srcPill}<span class="pl-author">by ${esc(p.author)}</span></div>
+              <div class="pl-card-meta">${showcasePill}${typePill}${srcPill}<span class="pl-author">by ${esc(p.author)}</span></div>
             </div>
           </div>
           <label class="pl-switch" title="${p.enabled ? "Devre dışı bırak" : "Etkinleştir"}">

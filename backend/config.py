@@ -177,6 +177,20 @@ DEFAULT_BROWSER_SETTINGS = {
     "oauth_browser": "system",     # "system" (mevcut oturum & reCAPTCHA uyumlu) | browser id | "chromium_clean" | "webview"
 }
 
+DEFAULT_APP_PREFERENCES = {
+    "language": "tr",                # "tr" | "en"
+    "theme": "dark",                 # "dark" | "oled" | "light"
+    "card_density": "normal",        # "compact" | "normal" | "comfortable"
+    "font_scale": "normal",          # "small" | "normal" | "large"
+    "reduce_motion": False,          # True | False
+    "startup_view": "dashboard",     # "dashboard" | "library" | "calendar" | "dramas" | "youtube"
+    "default_library_mode": "grid",  # "grid" | "table"
+    "default_library_sort": "updated_desc",
+    "date_format": "tr_short",       # "tr_short" | "dmy" | "mdy" | "iso"
+    "rating_scale": "ten",           # "ten" | "five"
+    "confirm_delete": True,          # True | False
+}
+
 
 def default_unit_for_category(category: str) -> str:
     return {

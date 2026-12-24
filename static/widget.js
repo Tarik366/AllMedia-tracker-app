@@ -1088,9 +1088,104 @@
     window.addEventListener("focus", () => loadAllData(true));
   }
 
+  const WIDGET_TR_EN = {
+    "Medya Günlüğü": "Media Journal",
+    "Yükleniyor...": "Loading...",
+    "Her Zaman Üstte": "Always on Top",
+    "Konumu Kilitle": "Lock Position",
+    "Yenile": "Refresh",
+    "Widget Ayarları": "Widget Settings",
+    "Ana Uygulamayı Aç": "Open Main App",
+    "Küçült": "Minimize",
+    "Widget'ı Kapat": "Close Widget",
+    "Görünecek Kategoriler": "Visible Categories",
+    "Aktif Mod": "Active Mode",
+    "Devam Edenler": "In Progress",
+    "Backlog (Planlanan)": "Backlog (Planned)",
+    "Aylık Takvim": "Monthly Calendar",
+    "Çıkışlar (Ay / Yakında)": "Releases (Month / Soon)",
+    "Kategori Özeti": "Category Summary",
+    "Görünüm": "Layout",
+    "Afişli Kartlar": "Poster Cards",
+    "Kompakt Liste": "Compact List",
+    "Maks. Kayıt": "Max Items",
+    "Sade Mod (Sekmesiz)": "Clean Mode (Hide Tabs)",
+    "Şeffaflık": "Opacity",
+    "İlerleme çubuğu": "Progress bar",
+    "Arama butonu": "Search button",
+    "Windows açılışında başlat": "Start with Windows",
+    "Devam": "Active",
+    "Plan": "Plan",
+    "Takvim": "Calendar",
+    "Çıkış": "Releases",
+    "Özet": "Summary",
+    "Tümü": "All",
+    "Oyunlar": "Games",
+    "Filmler": "Movies",
+    "Diziler": "Series",
+    "Animeler": "Anime",
+    "Mangalar": "Manga",
+    "Kitaplar": "Books",
+    "Canlı SQLite senkronize": "Live SQLite synced",
+    "Kilitli": "Locked",
+    "Ara": "Search",
+    "Başlat": "Start",
+    "Bitir": "Finish",
+    "Kütüphanede": "In Library",
+    "Çok Beklenen": "High Hype",
+    "İlgimi Çekiyor": "Interested",
+    "Belki": "Maybe",
+    "BUGÜN!": "TODAY!",
+  };
+
+  function applyWidgetLang(lang) {
+    if (lang !== "en") return;
+    document.documentElement.lang = "en";
+    document.title = "Media Journal Widget";
+    const prefixRx = /^([^\p{L}\p{N}\s]+(?:\s*\uFE0F)?\s+)(.+)$/u;
+    const translateStr = (raw) => {
+      if (!raw) return raw;
+      const norm = String(raw).replace(/\s+/g, " ").trim();
+      if (WIDGET_TR_EN[norm]) return WIDGET_TR_EN[norm];
+      const pm = norm.match(prefixRx);
+      if (pm && WIDGET_TR_EN[pm[2].trim()]) return pm[1] + WIDGET_TR_EN[pm[2].trim()];
+      if (/^(\d+) kayıt$/.test(norm)) return norm.replace(/^(\d+) kayıt$/, "$1 items");
+      if (/^(\d+) gün kaldı$/.test(norm)) return norm.replace(/^(\d+) gün kaldı$/, "$1d left");
+      return raw;
+    };
+    const sweep = () => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (!n.nodeValue || !n.nodeValue.trim()) continue;
+        if (n.parentElement?.closest(".w-item-title, .w-rel-title, .w-day-title")) continue;
+        const next = translateStr(n.nodeValue);
+        if (next !== n.nodeValue) n.nodeValue = next;
+      }
+      document.querySelectorAll("[title]").forEach((el) => {
+        const cur = el.getAttribute("title");
+        const next = translateStr(cur);
+        if (next !== cur) el.setAttribute("title", next);
+      });
+    };
+    sweep();
+    if (!window.__widgetLangObs) {
+      let raf = 0;
+      window.__widgetLangObs = new MutationObserver(() => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => { raf = 0; sweep(); });
+      });
+      window.__widgetLangObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  }
+
   async function init() {
     bindEvents();
     await loadConfig();
+    try {
+      const prefRes = await api("/api/settings/preferences");
+      if (prefRes?.preferences?.language === "en") applyWidgetLang("en");
+    } catch { /* ignore */ }
     await loadAllData(true);
     await initNativeBridge();
 

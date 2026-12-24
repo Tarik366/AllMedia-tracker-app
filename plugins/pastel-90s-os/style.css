@@ -1,0 +1,387 @@
+/* ============================================================
+   Medya Günlüğü Vitrin Teması: Pastel 90s OS (Neo-Brutalist)
+   Referans: Krem pencereler, 2px siyah kontur, sert ofset gölge,
+   lila/pembe başlık çubukları, fıstık yeşili aktif paneller ve
+   bölümlü retro ilerleme çubuğu.
+   ============================================================ */
+
+body.pl-theme-pastel-90s-os {
+  background-color: #f6e4bc !important;
+  background-image:
+    radial-gradient(#18181b24 1.25px, transparent 1.25px),
+    linear-gradient(180deg, #faeec9 0%, #f3dfb0 100%) !important;
+  background-size: 18px 18px, 100% 100% !important;
+  background-attachment: fixed !important;
+  color: #18181b !important;
+}
+
+/* ---------- Custom Retro Scrollbar ---------- */
+body.pl-theme-pastel-90s-os ::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+body.pl-theme-pastel-90s-os ::-webkit-scrollbar-track {
+  background: #f5e2b5;
+  border-left: 2px solid #18181b;
+}
+body.pl-theme-pastel-90s-os ::-webkit-scrollbar-thumb {
+  background: #a88bfa;
+  border: 2px solid #18181b;
+  border-radius: 4px;
+}
+body.pl-theme-pastel-90s-os ::-webkit-scrollbar-thumb:hover {
+  background: #ff9bc9;
+}
+
+/* ---------- Sidebar (OS Control Strip) ---------- */
+body.pl-theme-pastel-90s-os .sidebar {
+  background: #fff5d6 !important;
+  border-right: 2.5px solid #18181b !important;
+  box-shadow: 4px 0 0 rgba(24, 24, 27, 0.14);
+}
+
+body.pl-theme-pastel-90s-os .brand {
+  background: #ff9bc9;
+  border-bottom: 2px solid #18181b;
+  margin: -14px -14px 12px -14px;
+  padding: 14px 16px;
+}
+
+body.pl-theme-pastel-90s-os .brand-title {
+  background: none !important;
+  -webkit-text-fill-color: #18181b !important;
+  color: #18181b !important;
+  font-weight: 900 !important;
+  letter-spacing: -0.02em;
+}
+
+body.pl-theme-pastel-90s-os .brand-sub {
+  color: #3f2836 !important;
+  font-weight: 600;
+}
+
+body.pl-theme-pastel-90s-os .btn-add-main {
+  background: #a8df6e !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  border-radius: 8px !important;
+  font-weight: 800 !important;
+  box-shadow: 4px 4px 0 #18181b !important;
+  transition: transform 0.08s ease, box-shadow 0.08s ease !important;
+}
+body.pl-theme-pastel-90s-os .btn-add-main:hover {
+  background: #b8eb80 !important;
+  transform: translate(-1px, -1px) !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+}
+body.pl-theme-pastel-90s-os .btn-add-main:active {
+  transform: translate(3px, 3px) !important;
+  box-shadow: 1px 1px 0 #18181b !important;
+}
+
+body.pl-theme-pastel-90s-os .nav-group-label,
+body.pl-theme-pastel-90s-os .nav-group-toggle {
+  color: #57534e !important;
+  font-weight: 800;
+}
+
+body.pl-theme-pastel-90s-os .nav-item {
+  color: #18181b !important;
+  border: 2px solid transparent !important;
+  border-radius: 7px !important;
+  font-weight: 600;
+}
+body.pl-theme-pastel-90s-os .nav-item:hover {
+  background: #ffefc2 !important;
+  border-color: #18181b !important;
+  box-shadow: 2px 2px 0 #18181b;
+}
+body.pl-theme-pastel-90s-os .nav-item.active {
+  background: #a88bfa !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  font-weight: 800 !important;
+}
+body.pl-theme-pastel-90s-os .nav-item.active::before {
+  display: none !important;
+}
+
+body.pl-theme-pastel-90s-os .nav-badge {
+  background: #fff8e1 !important;
+  color: #18181b !important;
+  border: 1.5px solid #18181b !important;
+  font-weight: 800;
+}
+
+body.pl-theme-pastel-90s-os .sidebar-footer {
+  border-top: 2px solid #18181b !important;
+  background: #fcebb8;
+}
+
+/* ---------- Topbar (Classic Menu Bar) ---------- */
+body.pl-theme-pastel-90s-os .topbar {
+  background: #fff5d6 !important;
+  border-bottom: 2.5px solid #18181b !important;
+  box-shadow: 0 3px 0 rgba(24, 24, 27, 0.12);
+}
+
+body.pl-theme-pastel-90s-os .page-title {
+  color: #18181b !important;
+  font-weight: 900 !important;
+}
+
+body.pl-theme-pastel-90s-os .page-subtitle {
+  color: #44403c !important;
+}
+
+/* ---------- Tactile Neo-Brutalist Buttons ---------- */
+body.pl-theme-pastel-90s-os .btn-primary,
+body.pl-theme-pastel-90s-os .btn-secondary,
+body.pl-theme-pastel-90s-os .btn-ghost,
+body.pl-theme-pastel-90s-os .btn-danger-outline,
+body.pl-theme-pastel-90s-os .chip,
+body.pl-theme-pastel-90s-os .settings-nav-btn,
+body.pl-theme-pastel-90s-os .mode-pill-btn {
+  border: 2px solid #18181b !important;
+  border-radius: 7px !important;
+  color: #18181b !important;
+  font-weight: 700 !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease !important;
+}
+
+body.pl-theme-pastel-90s-os .btn-primary {
+  background: #a8df6e !important;
+}
+body.pl-theme-pastel-90s-os .btn-primary:hover {
+  background: #b9ec82 !important;
+}
+
+body.pl-theme-pastel-90s-os .btn-secondary,
+body.pl-theme-pastel-90s-os .btn-ghost,
+body.pl-theme-pastel-90s-os .chip {
+  background: #ffefc2 !important;
+}
+body.pl-theme-pastel-90s-os .btn-secondary:hover,
+body.pl-theme-pastel-90s-os .btn-ghost:hover,
+body.pl-theme-pastel-90s-os .chip:hover {
+  background: #ffe399 !important;
+}
+
+body.pl-theme-pastel-90s-os .chip.active,
+body.pl-theme-pastel-90s-os .settings-nav-btn.active {
+  background: #ff9bc9 !important;
+  color: #18181b !important;
+}
+
+body.pl-theme-pastel-90s-os .btn-danger-outline {
+  background: #fda4af !important;
+  color: #18181b !important;
+}
+
+body.pl-theme-pastel-90s-os .btn-primary:active,
+body.pl-theme-pastel-90s-os .btn-secondary:active,
+body.pl-theme-pastel-90s-os .btn-ghost:active,
+body.pl-theme-pastel-90s-os .chip:active {
+  transform: translate(2px, 2px) !important;
+  box-shadow: 1px 1px 0 #18181b !important;
+}
+
+/* ---------- OS Window Panels & Titlebars (with 3 pastel dots) ---------- */
+body.pl-theme-pastel-90s-os .panel,
+body.pl-theme-pastel-90s-os .kpi-card,
+body.pl-theme-pastel-90s-os .pref-card,
+body.pl-theme-pastel-90s-os .pl-card,
+body.pl-theme-pastel-90s-os .empty-state {
+  background: #fff5d6 !important;
+  border: 2px solid #18181b !important;
+  border-radius: 10px !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+  color: #18181b !important;
+}
+
+body.pl-theme-pastel-90s-os .panel-header {
+  background: #a88bfa !important;
+  border-bottom: 2px solid #18181b !important;
+  margin: -18px -18px 16px -18px;
+  padding: 11px 64px 11px 16px !important;
+  border-radius: 8px 8px 0 0;
+  position: relative;
+}
+body.pl-theme-pastel-90s-os .panel-header::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 12px;
+  background:
+    radial-gradient(circle at 6px 6px, #ff9bc9 4px, #18181b 4.5px, #18181b 5.5px, transparent 6px),
+    radial-gradient(circle at 22px 6px, #fde047 4px, #18181b 4.5px, #18181b 5.5px, transparent 6px),
+    radial-gradient(circle at 38px 6px, #a8df6e 4px, #18181b 4.5px, #18181b 5.5px, transparent 6px);
+  pointer-events: none;
+}
+body.pl-theme-pastel-90s-os .panel-header h2,
+body.pl-theme-pastel-90s-os .panel-header h3,
+body.pl-theme-pastel-90s-os .panel-header p {
+  color: #18181b !important;
+}
+
+body.pl-theme-pastel-90s-os .kpi-card:nth-child(2n) {
+  background: #ffefc2 !important;
+}
+body.pl-theme-pastel-90s-os .kpi-card:nth-child(3n) {
+  background: #e9f9d4 !important;
+}
+body.pl-theme-pastel-90s-os .kpi-value {
+  color: #18181b !important;
+  font-weight: 900 !important;
+}
+body.pl-theme-pastel-90s-os .kpi-label {
+  color: #44403c !important;
+  font-weight: 700;
+}
+
+body.pl-theme-pastel-90s-os .mini-row,
+body.pl-theme-pastel-90s-os .cat-stat-card {
+  background: #fffbeb !important;
+  border: 2px solid #18181b !important;
+  border-radius: 8px !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  color: #18181b !important;
+}
+body.pl-theme-pastel-90s-os .mini-row:hover,
+body.pl-theme-pastel-90s-os .cat-stat-card:hover {
+  background: #fce7f3 !important;
+  transform: translate(-1px, -2px) !important;
+  box-shadow: 4px 5px 0 #18181b !important;
+}
+
+/* ---------- Library Media Cards (Floppy / Folder Aesthetic) ---------- */
+body.pl-theme-pastel-90s-os .media-card {
+  background: #fff5d6 !important;
+  border: 2px solid #18181b !important;
+  border-radius: 10px !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+  transition: transform 0.12s ease, box-shadow 0.12s ease !important;
+}
+body.pl-theme-pastel-90s-os .media-card:hover {
+  transform: translate(-2px, -3px) !important;
+  box-shadow: 7px 8px 0 #18181b !important;
+  border-color: #18181b !important;
+}
+body.pl-theme-pastel-90s-os .card-cover {
+  border-bottom: 2px solid #18181b !important;
+}
+body.pl-theme-pastel-90s-os .card-title {
+  color: #18181b !important;
+  font-weight: 800 !important;
+}
+body.pl-theme-pastel-90s-os .card-platform-chip {
+  background: #a8df6e !important;
+  color: #18181b !important;
+  border: 1.5px solid #18181b !important;
+  font-weight: 700;
+}
+body.pl-theme-pastel-90s-os .card-genre-pill {
+  background: #ffefc2 !important;
+  color: #18181b !important;
+  border: 1.5px solid #18181b !important;
+}
+
+/* ---------- Segmented Copying-Files Progress Bars ---------- */
+body.pl-theme-pastel-90s-os .prog-bar-wrap,
+body.pl-theme-pastel-90s-os .hltb-bar-track {
+  height: 11px !important;
+  border-radius: 4px !important;
+  background: #fffbeb !important;
+  border: 2px solid #18181b !important;
+  padding: 1px;
+}
+body.pl-theme-pastel-90s-os .prog-bar-fill,
+body.pl-theme-pastel-90s-os .hltb-bar-fill {
+  border-radius: 1px !important;
+  background: repeating-linear-gradient(
+    90deg,
+    #18181b 0px,
+    #18181b 7px,
+    #fffbeb 7px,
+    #fffbeb 10px
+  ) !important;
+}
+
+/* ---------- Inputs, Selects & Search Box ---------- */
+body.pl-theme-pastel-90s-os input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.pl-theme-pastel-90s-os select,
+body.pl-theme-pastel-90s-os textarea,
+body.pl-theme-pastel-90s-os .search-box {
+  background: #ffffff !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  border-radius: 7px !important;
+  box-shadow: inset 2px 2px 0 rgba(24, 24, 27, 0.08) !important;
+}
+body.pl-theme-pastel-90s-os input:focus,
+body.pl-theme-pastel-90s-os select:focus,
+body.pl-theme-pastel-90s-os textarea:focus {
+  outline: none !important;
+  background: #fefce8 !important;
+  box-shadow: 0 0 0 3px #a88bfa !important;
+}
+
+/* ---------- Modals (Retro OS Dialog Windows) ---------- */
+body.pl-theme-pastel-90s-os .modal-backdrop {
+  background: rgba(24, 24, 27, 0.52) !important;
+  backdrop-filter: blur(2px) !important;
+}
+body.pl-theme-pastel-90s-os .modal-card {
+  background: #fff5d6 !important;
+  border: 2.5px solid #18181b !important;
+  border-radius: 10px !important;
+  box-shadow: 8px 8px 0 #18181b !important;
+  color: #18181b !important;
+}
+body.pl-theme-pastel-90s-os .modal-header,
+body.pl-theme-pastel-90s-os .ep-modal-header {
+  background: #ff9bc9 !important;
+  border-bottom: 2.5px solid #18181b !important;
+  color: #18181b !important;
+}
+body.pl-theme-pastel-90s-os .modal-footer {
+  background: #fcebb8 !important;
+  border-top: 2px solid #18181b !important;
+}
+
+/* ---------- Tables, Calendar & Toast ---------- */
+body.pl-theme-pastel-90s-os .media-table-wrap {
+  border: 2px solid #18181b !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+  background: #fff8e1 !important;
+}
+body.pl-theme-pastel-90s-os .media-table thead th {
+  background: #a88bfa !important;
+  color: #18181b !important;
+  border-bottom: 2px solid #18181b !important;
+  font-weight: 800;
+}
+body.pl-theme-pastel-90s-os .cal-day-cell {
+  background: #fffbeb !important;
+  border: 1.5px solid #18181b !important;
+  color: #18181b !important;
+}
+body.pl-theme-pastel-90s-os .cal-day-cell.is-today {
+  background: #a8df6e !important;
+  box-shadow: inset 0 0 0 2px #18181b !important;
+}
+body.pl-theme-pastel-90s-os .toast {
+  background: #a8df6e !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 4px 4px 0 #18181b !important;
+  font-weight: 800 !important;
+}
+body.pl-theme-pastel-90s-os .toast.error {
+  background: #ff9bc9 !important;
+}
