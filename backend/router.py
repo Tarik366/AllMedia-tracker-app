@@ -597,7 +597,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 row = conn.execute("SELECT * FROM entries WHERE id = ?", (eid,)).fetchone()
             finally:
                 conn.close()
-        self.send_json({"entry": db.row_to_dict(row)}, status=201)
+        entry_dict = db.row_to_dict(row)
+        mal_sync.maybe_auto_push_entry_async(entry_dict)
+        self.send_json({"entry": entry_dict}, status=201)
 
     def handle_update_entry(self, entry_id: int, body: dict[str, Any], partial: bool) -> None:
         clean = db.sanitize_entry_payload(body, partial=partial)

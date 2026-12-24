@@ -197,14 +197,36 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(raw)["added"], 1)
 
-        # Re-sync updates without duplicating
+        # Identical re-sync skips unchanged row (does NOT duplicate or bump updated_at)
         st, _, raw2 = self.req("POST", "/api/sync/mal/xml", {
             "content_base64": base64.b64encode(xml_gz).decode("ascii"),
             "mode": "smart",
         })
         res2 = json.loads(raw2)
         self.assertEqual(res2["added"], 0)
-        self.assertEqual(res2["updated"], 1)
+        self.assertEqual(res2["updated"], 0)
+        self.assertEqual(res2["skipped"], 1)
+
+        # Changed XML updates cleanly without duplicating
+        xml_gz_changed = gzip.compress(b"""<?xml version="1.0" encoding="UTF-8"?>
+        <myanimelist><anime>
+          <series_animedb_id>52991</series_animedb_id>
+          <series_title>Sousou no Frieren</series_title>
+          <series_episodes>28</series_episodes>
+          <my_watched_episodes>18</my_watched_episodes>
+          <my_start_date>2026-01-10</my_start_date>
+          <my_finish_date>0000-00-00</my_finish_date>
+          <my_score>9</my_score>
+          <my_status>Watching</my_status>
+          <my_comments>Harika</my_comments>
+        </anime></myanimelist>""")
+        st, _, raw3 = self.req("POST", "/api/sync/mal/xml", {
+            "content_base64": base64.b64encode(xml_gz_changed).decode("ascii"),
+            "mode": "smart",
+        })
+        res3 = json.loads(raw3)
+        self.assertEqual(res3["added"], 0)
+        self.assertEqual(res3["updated"], 1)
 
     def test_06_vertical_cover_priority_youtube_and_gifs(self) -> None:
         blank = make_gif(1, 1)
@@ -1898,6 +1920,204 @@ class MedyaGunluguEndToEndTests(unittest.TestCase):
             msrv.shutdown()
             msrv.server_close()
             self.assertFalse(mal_sync.is_ephemeral_oauth_listener_running())
+
+    def test_23_mal_sync_preserves_new_anime_order_auto_links_and_unicode(self) -> None:
+        import time
+        import urllib.parse
+        from unittest.mock import patch
+        from backend.services import mal_sync, search
+
+        # 1. Unicode norm_title_key preserves non-Latin titles and never collapses them to ""
+        k_jp1 = db.norm_title_key("進撃の巨人")
+        k_jp2 = db.norm_title_key("呪術廻戦")
+        self.assertTrue(len(k_jp1) > 0)
+        self.assertNotEqual(k_jp1, k_jp2)
+        self.assertEqual(db.norm_title_key("!!! ---"), "")
+
+        # 2. Online AniList search emits external_id="mal:anime:<idMal>"
+        fake_anilist_json = json.dumps({
+            "data": {
+                "Page": {
+                    "media": [{
+                        "idMal": 52991,
+                        "title": {"romaji": "Sousou no Frieren", "english": "Frieren"},
+                        "coverImage": {"extraLarge": "https://img.example/frieren.jpg", "large": ""},
+                        "description": "Elf mage journey.",
+                        "episodes": 28,
+                        "chapters": None,
+                        "season": "FALL",
+                        "seasonYear": 2023,
+                        "startDate": {"year": 2023, "month": 9, "day": 29},
+                        "nextAiringEpisode": None,
+                        "studios": {"nodes": [{"name": "Madhouse"}]},
+                    }]
+                }
+            }
+        }).encode("utf-8")
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self, *a):
+                return fake_anilist_json
+
+        with patch.object(search.urllib.request, "urlopen", return_value=_FakeResp()):
+            al_res = search._fetch_anilist_search("Frieren", "ANIME")
+            self.assertEqual(len(al_res), 1)
+            self.assertEqual(al_res[0]["external_id"], "mal:anime:52991")
+
+        # 3. End-to-end sync preservation, POST auto-push, unlinked local protection & Japanese title safety
+        patches_seen: list[tuple[str, dict[str, str]]] = []
+        mal_animes = [
+            {
+                "node": {"id": 88000, "title": "Old Static MAL Anime", "num_episodes": 12, "start_date": "2020-01-01"},
+                "list_status": {"status": "completed", "score": 8, "num_episodes_watched": 12},
+            },
+            {
+                "node": {"id": 88002, "title": "Manual Local Override Anime", "num_episodes": 24, "start_date": "2024-04-01"},
+                "list_status": {"status": "plan_to_watch", "score": 0, "num_episodes_watched": 0},
+            },
+            {
+                "node": {"id": 88003, "title": "進撃の巨人", "num_episodes": 25, "start_date": "2013-04-07"},
+                "list_status": {"status": "completed", "score": 10, "num_episodes_watched": 25},
+            },
+            {
+                "node": {"id": 88004, "title": "呪術廻戦", "num_episodes": 24, "start_date": "2020-10-03"},
+                "list_status": {"status": "watching", "score": 9, "num_episodes_watched": 12},
+            },
+        ]
+
+        class PreserveMockHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/v2/users/@me/animelist":
+                    body = json.dumps({"data": mal_animes, "paging": {}}).encode("utf-8")
+                    self.send_response(200)
+                elif parsed.path == "/v2/users/@me/mangalist":
+                    body = json.dumps({"data": [], "paging": {}}).encode("utf-8")
+                    self.send_response(200)
+                else:
+                    body = b"{}"
+                    self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PATCH(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_form = self.rfile.read(length).decode("utf-8", errors="replace")
+                parsed_form = {k: v[0] for k, v in urllib.parse.parse_qs(raw_form).items()}
+                patches_seen.append((self.path, parsed_form))
+                body = json.dumps({"status": parsed_form.get("status", "watching")}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        msrv = AppHTTPServer(("127.0.0.1", 0), PreserveMockHandler)
+        mp = msrv.server_address[1]
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(mal_sync, "MAL_API_BASE", f"http://127.0.0.1:{mp}/v2"):
+                mal_sync.save_mal_api_settings({
+                    "client_id": "PRESERVE_CID",
+                    "access_token": "PRESERVE_TOK",
+                    "token_expires_at": int(time.time()) + 3600,
+                    "oauth_username": "PreserveTester",
+                    "two_way_push_on_edit": True,
+                })
+
+                # 3a. Initial pull imports Old Static + both Japanese titles separately without collision
+                st, _, r1_raw = self.req("POST", "/api/sync/mal/sync-all", {"include_anime": True, "include_manga": False})
+                self.assertEqual(st, 200)
+                _, _, list_raw = self.req("GET", "/api/entries")
+                ents1 = json.loads(list_raw)["entries"]
+                old_static = next(e for e in ents1 if e["external_id"] == "mal:anime:88000")
+                old_static_upd_before = old_static["updated_at"]
+                self.assertTrue(any(e["external_id"] == "mal:anime:88003" and e["title"] == "進撃の巨人" for e in ents1))
+                self.assertTrue(any(e["external_id"] == "mal:anime:88004" and e["title"] == "呪術廻戦" for e in ents1))
+
+                # Delete Manual Local Override from local DB to simulate user adding it fresh locally without external_id
+                man_existing = next(e for e in ents1 if e["external_id"] == "mal:anime:88002")
+                self.req("DELETE", f"/api/entries/{man_existing['id']}")
+
+                time.sleep(1.05)
+
+                # 3b. User adds a brand-new local anime NOT on MAL -> must stay #1 even after sync!
+                st_new, _, new_raw = self.req("POST", "/api/entries", {
+                    "title": "Brand New Local Anime Only",
+                    "category": "anime",
+                    "status": "in_progress",
+                    "progress_current": 2,
+                })
+                self.assertEqual(st_new, 201)
+                new_local_id = json.loads(new_raw)["entry"]["id"]
+
+                # 3c. User adds a new anime WITH external_id (picked via online search) -> auto-pushes on POST!
+                patches_seen.clear()
+                st_post_mal, _, _ = self.req("POST", "/api/entries", {
+                    "title": "New Online Picked Anime",
+                    "category": "anime",
+                    "status": "in_progress",
+                    "progress_current": 1,
+                    "external_id": "mal:anime:88001",
+                })
+                self.assertEqual(st_post_mal, 201)
+                deadline = time.time() + 2.0
+                while len(patches_seen) < 1 and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(len(patches_seen), 1)
+                self.assertEqual(patches_seen[0][0], "/v2/anime/88001/my_list_status")
+                self.assertEqual(patches_seen[0][1]["num_watched_episodes"], "1")
+
+                # 3d. User manually adds an unlinked anime that exists on MAL as plan_to_watch/0
+                time.sleep(1.05)
+                patches_seen.clear()
+                st_man, _, man_raw = self.req("POST", "/api/entries", {
+                    "title": "Manual Local Override Anime",
+                    "category": "anime",
+                    "status": "in_progress",
+                    "progress_current": 4,
+                    "rating": 9,
+                })
+                self.assertEqual(st_man, 201)
+                man_id = json.loads(man_raw)["entry"]["id"]
+
+                # 3e. Run bidirectional sync -> unchanged Old Static MUST NOT touch updated_at,
+                #     Brand New Local stays near top (above Old Static),
+                #     and Manual Local Override keeps in_progress/4 AND gets linked & pushed to MAL!
+                st_sync, _, sync_raw = self.req("POST", "/api/sync/mal/sync-all", {"include_anime": True, "include_manga": False})
+                self.assertEqual(st_sync, 200)
+                sync_res = json.loads(sync_raw)
+                self.assertGreaterEqual(sync_res["pushed"], 1)
+
+                _, _, list2_raw = self.req("GET", "/api/entries")
+                ents2 = json.loads(list2_raw)["entries"]
+                ids_order = [e["id"] for e in ents2]
+                old_static_after = next(e for e in ents2 if e["external_id"] == "mal:anime:88000")
+                man_after = next(e for e in ents2 if e["id"] == man_id)
+
+                self.assertEqual(old_static_after["updated_at"], old_static_upd_before)
+                self.assertLess(ids_order.index(new_local_id), ids_order.index(old_static_after["id"]))
+                self.assertEqual(man_after["status"], "in_progress")
+                self.assertEqual(man_after["progress_current"], 4)
+                self.assertEqual(man_after["external_id"], "mal:anime:88002")
+                self.assertTrue(
+                    any(p == "/v2/anime/88002/my_list_status" and f.get("num_watched_episodes") == "4" for p, f in patches_seen),
+                    f"Expected newly-linked local anime to be pushed to MAL, saw: {patches_seen}",
+                )
+
+                self.req("PUT", "/api/settings/mal-api", {"settings": {"clear_credentials": True}})
+        finally:
+            msrv.shutdown()
+            msrv.server_close()
 
 
 if __name__ == "__main__":

@@ -1785,6 +1785,8 @@ def sync_mal_smart_pull(
     include_anime: bool = True,
     include_manga: bool = True,
     mode: str = "smart",
+    protect_newer_than: str = "",
+    protect_unlinked_newer_than: str = "",
 ) -> dict[str, Any]:
     """OAuth2 veya Client ID varsa resmi MAL API v2'yi, yoksa API'siz public yöntemi kullanarak senkronize eder."""
     if not include_anime and not include_manga:
@@ -1792,6 +1794,7 @@ def sync_mal_smart_pull(
     if mode not in ("smart", "add_only"):
         mode = "smart"
 
+    sync_started_at = protect_newer_than or db.now_iso()
     cfg = load_mal_api_settings()
     access_token = _get_valid_oauth_access_token(cfg)
     client_id, _, _ = resolve_effective_mal_client(cfg)
@@ -1835,7 +1838,12 @@ def sync_mal_smart_pull(
     if not all_items and warnings:
         raise ValueError(" | ".join(warnings))
 
-    stats = sync_external_items(all_items, mode=mode)
+    stats = sync_external_items(
+        all_items,
+        mode=mode,
+        protect_newer_than=sync_started_at,
+        protect_unlinked_newer_than=protect_unlinked_newer_than,
+    )
     save_mal_sync_meta(username=effective_user, source=method_used)
     return {
         "ok": True,
@@ -1857,7 +1865,8 @@ def sync_mal_bidirectional(
     """
     Mihon tarzı tek tık 2 yönlü MAL eşitleme (YALNIZCA Anime ve Manga kayıtları):
     1) Önceki eşitlemeden sonra yerelde değiştirilmiş bağlı Anime/Manga kayıtlarını MAL'a gönderir.
-    2) Ardından güncel MAL Anime/Manga listesini çekip yerel kütüphaneyle birleştirir.
+    2) Ardından güncel MAL Anime/Manga listesini çekip yerel kütüphaneyle birleştirir (yeni eklenen yerel kayıtları ezmez ve değişmemiş kayıtların updated_at zamanına dokunmaz).
+    3) İsimle yeni eşleşip MAL kimliği kazanan taze yerel kayıtları da MAL'a gönderir.
     (Bölüm Isı Haritası kesinlikle MAL'a gönderilmez.)
     """
     if not include_anime and not include_manga:
@@ -1868,6 +1877,7 @@ def sync_mal_bidirectional(
     if not token:
         raise ValueError("Tek tık 2 yönlü eşitleme için önce 'MyAnimeList ile Bağlan' üzerinden hesabını bağla.")
 
+    sync_started_at = db.now_iso()
     with db.DB_LOCK:
         conn = db.get_db()
         try:
@@ -1919,7 +1929,32 @@ def sync_mal_bidirectional(
         include_anime=include_anime,
         include_manga=include_manga,
         mode=mode,
+        protect_newer_than=sync_started_at,
+        protect_unlinked_newer_than=last_sync,
     )
+
+    # Çekim sırasında başlık eşleşmesiyle yeni MAL ID kazanan taze yerel kayıtları MAL'a gönder
+    newly_linked_ids = [int(i) for i in (pull_res.get("newly_linked_ids") or []) if isinstance(i, int)]
+    if newly_linked_ids:
+        with db.DB_LOCK:
+            conn = db.get_db()
+            try:
+                id_ph = ", ".join("?" for _ in newly_linked_ids)
+                fresh_rows = conn.execute(f"SELECT * FROM entries WHERE id IN ({id_ph})", newly_linked_ids).fetchall()
+            finally:
+                conn.close()
+        for frow in fresh_rows:
+            ent = db.row_to_dict(frow)
+            try:
+                r = push_entry_to_mal(ent, access_token=token)
+                if r.get("pushed"):
+                    pushed += 1
+            except Exception as exc:
+                push_failed += 1
+                push_errors.append(f"{ent['title']}: {exc}")
+        if pushed > 0:
+            save_mal_sync_meta(username=str(pull_res.get("username") or ""), source="api_v2_oauth")
+
     return {
         **pull_res,
         "pushed": pushed,
@@ -1929,17 +1964,25 @@ def sync_mal_bidirectional(
     }
 
 
-def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dict[str, int]:
+def sync_external_items(
+    items: list[dict[str, Any]],
+    mode: str = "smart",
+    *,
+    protect_newer_than: str = "",
+    protect_unlinked_newer_than: str = "",
+) -> dict[str, Any]:
     ts = db.now_iso()
     added = updated = skipped = 0
+    newly_linked_protected_ids: list[int] = []
 
     with db.DB_LOCK:
         conn = db.get_db()
         try:
             existing_rows = conn.execute(
                 """
-                SELECT id, title, category, external_id, notes, cover_url, start_date, end_date,
-                       rating, progress_total, platform_meta, release_date, synopsis
+                SELECT id, title, category, status, start_date, end_date,
+                       progress_current, progress_total, rating, platform_meta,
+                       notes, cover_url, external_id, release_date, synopsis, updated_at
                 FROM entries
                 """
             ).fetchall()
@@ -1950,7 +1993,9 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                 ext = (r["external_id"] or "").strip()
                 if ext:
                     by_ext_id[ext] = r
-                by_cat_title[(r["category"], db.norm_title_key(r["title"]))] = r
+                tkey = db.norm_title_key(r["title"])
+                if tkey:
+                    by_cat_title[(r["category"], tkey)] = r
 
             for raw_item in items:
                 try:
@@ -1959,9 +2004,10 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                     skipped += 1
                     continue
                 ext_id = clean.get("external_id", "")
+                tkey = db.norm_title_key(clean["title"])
                 match = by_ext_id.get(ext_id) if ext_id else None
-                if match is None:
-                    match = by_cat_title.get((clean["category"], db.norm_title_key(clean["title"])))
+                if match is None and tkey:
+                    match = by_cat_title.get((clean["category"], tkey))
 
                 if match is None:
                     cur = conn.execute(
@@ -2000,20 +2046,87 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                     )
                     new_row = conn.execute(
                         """
-                        SELECT id, title, category, external_id, notes, cover_url, start_date, end_date,
-                               rating, progress_total, platform_meta, release_date, synopsis
+                        SELECT id, title, category, status, start_date, end_date,
+                               progress_current, progress_total, rating, platform_meta,
+                               notes, cover_url, external_id, release_date, synopsis, updated_at
                         FROM entries WHERE id = ?
                         """,
                         (cur.lastrowid,),
                     ).fetchone()
                     if ext_id:
                         by_ext_id[ext_id] = new_row
-                    by_cat_title[(clean["category"], db.norm_title_key(clean["title"]))] = new_row
+                    if tkey:
+                        by_cat_title[(clean["category"], tkey)] = new_row
                     added += 1
                 else:
                     if mode == "add_only":
                         skipped += 1
                         continue
+
+                    old_status = str(match["status"] or "planned")
+                    old_start = str(match["start_date"] or "")
+                    old_end = str(match["end_date"] or "")
+                    old_prog_cur = float(match["progress_current"] or 0.0)
+                    old_prog_tot = float(match["progress_total"] or 0.0)
+                    old_rating = float(match["rating"] or 0.0)
+                    old_meta = str(match["platform_meta"] or "")
+                    old_notes = str(match["notes"] or "")
+                    old_cover = str(match["cover_url"] or "")
+                    old_ext = str(match["external_id"] or "").strip()
+                    old_rel = str(match["release_date"] or "")
+                    old_syn = str(match["synopsis"] or "")
+                    old_upd = str(match["updated_at"] or "")
+
+                    # Eşitleme esnasında veya son eşitlemeden sonra yerelde yeni eklenmiş/düzenlenmiş kaydı koru
+                    is_protected_local = bool(
+                        (protect_newer_than and old_upd > protect_newer_than)
+                        or (protect_unlinked_newer_than and not old_ext and old_upd > protect_unlinked_newer_than)
+                    )
+
+                    if is_protected_local:
+                        new_status = old_status
+                        new_start = old_start
+                        new_end = old_end
+                        new_prog_cur = old_prog_cur
+                        new_rating = old_rating
+                    else:
+                        new_status = clean["status"]
+                        new_start = clean["start_date"] or old_start
+                        new_end = clean["end_date"] or old_end
+                        new_prog_cur = float(clean["progress_current"] or 0.0)
+                        new_rating = float(clean["rating"]) if float(clean["rating"] or 0.0) > 0 else old_rating
+
+                    new_prog_tot = float(clean["progress_total"]) if float(clean["progress_total"] or 0.0) > 0 else old_prog_tot
+                    new_meta = old_meta or clean["platform_meta"]
+                    new_notes = old_notes or clean["notes"]
+                    new_cover = old_cover or clean["cover_url"]
+                    new_ext = ext_id or old_ext
+                    new_rel = old_rel or clean.get("release_date", "")
+                    new_syn = old_syn or clean.get("synopsis", "")
+
+                    core_changed = (
+                        new_status != old_status
+                        or new_start != old_start
+                        or new_end != old_end
+                        or abs(new_prog_cur - old_prog_cur) > 1e-6
+                        or abs(new_rating - old_rating) > 1e-6
+                    )
+                    meta_changed = (
+                        abs(new_prog_tot - old_prog_tot) > 1e-6
+                        or new_meta != old_meta
+                        or new_notes != old_notes
+                        or new_cover != old_cover
+                        or new_ext != old_ext
+                        or new_rel != old_rel
+                        or new_syn != old_syn
+                    )
+
+                    # Hiçbir alan değişmediyse satıra ve updated_at zamanına DOKUNMA (yeni eklenen kayıtlar en alta gömülmesin!)
+                    if not core_changed and not meta_changed:
+                        skipped += 1
+                        continue
+
+                    next_updated_at = ts if core_changed else old_upd
                     conn.execute(
                         """
                         UPDATE entries SET
@@ -2033,29 +2146,37 @@ def sync_external_items(items: list[dict[str, Any]], mode: str = "smart") -> dic
                         WHERE id = ?
                         """,
                         (
-                            clean["status"],
-                            clean["start_date"] or match["start_date"] or "",
-                            clean["end_date"] or match["end_date"] or "",
-                            clean["progress_current"],
-                            clean["progress_total"] if clean["progress_total"] > 0 else (match["progress_total"] or 0),
-                            clean["rating"] if clean["rating"] > 0 else (match["rating"] or 0),
-                            match["platform_meta"] or clean["platform_meta"],
-                            match["notes"] or clean["notes"],
-                            match["cover_url"] or clean["cover_url"],
-                            ext_id or (match["external_id"] or ""),
-                            match["release_date"] or clean.get("release_date", ""),
-                            match["synopsis"] or clean.get("synopsis", ""),
-                            ts,
+                            new_status,
+                            new_start,
+                            new_end,
+                            new_prog_cur,
+                            new_prog_tot,
+                            new_rating,
+                            new_meta,
+                            new_notes,
+                            new_cover,
+                            new_ext,
+                            new_rel,
+                            new_syn,
+                            next_updated_at,
                             match["id"],
                         ),
                     )
+                    if is_protected_local and not old_ext and new_ext:
+                        newly_linked_protected_ids.append(int(match["id"]))
                     updated += 1
 
             conn.commit()
         finally:
             conn.close()
 
-    return {"added": added, "updated": updated, "skipped": skipped, "total": len(items)}
+    return {
+        "added": added,
+        "updated": updated,
+        "skipped": skipped,
+        "total": len(items),
+        "newly_linked_ids": newly_linked_protected_ids,
+    }
 
 
 def save_mal_sync_meta(username: str = "", source: str = "") -> None:

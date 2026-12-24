@@ -651,6 +651,7 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
     query ($search: String, $type: MediaType) {
       Page(perPage: 8) {
         media(search: $search, type: $type, sort: SEARCH_MATCH) {
+          idMal
           title { romaji english }
           coverImage { extraLarge large }
           description(asHtml: false)
@@ -721,6 +722,9 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
             rel = {**base_rel, "original_release_date": orig_flex}
 
         yr = sd.get("year") or m.get("seasonYear") or ""
+        raw_mal_id = m.get("idMal")
+        mal_kind = "anime" if media_type == "ANIME" else "manga"
+        ext_id = f"mal:{mal_kind}:{int(raw_mal_id)}" if isinstance(raw_mal_id, int) and raw_mal_id > 0 else ""
         out.append(
             {
                 "title": title,
@@ -732,6 +736,7 @@ def _fetch_anilist_search(query: str, media_type: str = "ANIME") -> list[dict[st
                 "progress_unit": "bölüm",
                 "platform_meta": studios,
                 "synopsis": clean_synopsis_text(m.get("description")),
+                "external_id": ext_id,
                 **rel,
             }
         )
@@ -987,6 +992,8 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                     source="Jikan",
                 )
                 year = item.get("year") or aired_from.get("year") or ""
+                j_mal_id = item.get("mal_id")
+                j_ext = f"mal:anime:{int(j_mal_id)}" if isinstance(j_mal_id, int) and j_mal_id > 0 else ""
                 results.append(
                     {
                         "title": item.get("title") or item.get("title_english") or "",
@@ -998,6 +1005,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                         "progress_unit": "bölüm",
                         "platform_meta": studios,
                         "synopsis": clean_synopsis_text(item.get("synopsis")),
+                        "external_id": j_ext,
                         **rel,
                     }
                 )
@@ -1031,6 +1039,8 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                     day=pub_from.get("day"),
                     source="Jikan",
                 )
+                jm_mal_id = item.get("mal_id")
+                jm_ext = f"mal:manga:{int(jm_mal_id)}" if isinstance(jm_mal_id, int) and jm_mal_id > 0 else ""
                 results.append(
                     {
                         "title": item.get("title") or item.get("title_english") or "",
@@ -1042,6 +1052,7 @@ def search_online_media(category: str, query: str) -> list[dict[str, Any]]:
                         "progress_unit": "bölüm",
                         "platform_meta": authors,
                         "synopsis": clean_synopsis_text(item.get("synopsis")),
+                        "external_id": jm_ext,
                         **rel,
                     }
                 )

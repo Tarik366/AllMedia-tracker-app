@@ -197,6 +197,7 @@ function renderLibrary() {
 /* -------------------- Add / Edit Entry Modal -------------------- */
 
 let modalEntryPriority = "medium";
+let modalExternalId = "";
 let lastOnlinePickedItem = null;
 let synopsisState = {
   text: "",
@@ -381,6 +382,9 @@ function toggleEntryPriorityVisibility() {
 
 function setModalCategory(catKey) {
   state.modalCategory = catKey;
+  if (modalExternalId.startsWith("mal:") && !modalExternalId.startsWith(`mal:${catKey}:`)) {
+    modalExternalId = "";
+  }
   const cat = CATEGORIES[catKey] || CATEGORIES.game;
   $$("#categoryPicker .cat-chip").forEach((c) => c.classList.toggle("active", c.dataset.cat === catKey));
   $("#labelPlatform").textContent = cat.metaLabel;
@@ -448,6 +452,7 @@ function openEntryModal(entry = null, defaultCat = null) {
     return;
   }
   state.editingId = entry ? entry.id : null;
+  modalExternalId = entry ? (entry.external_id || "") : "";
   lastOnlinePickedItem = null;
   $("#entryForm").reset();
   $("#onlineResults").innerHTML = "";
@@ -552,6 +557,7 @@ async function saveEntryFromModal(ev) {
     synopsis: getCurrentSynopsisValue(),
     cover_url: $("#fCoverUrl").value.trim(),
     priority: modalEntryPriority,
+    ...(modalExternalId ? { external_id: modalExternalId } : {}),
   };
 
   if (!payload.title) {
@@ -647,6 +653,9 @@ async function handleOnlineSearch() {
         const item = list[Number(el.dataset.oidx)];
         if (!item) return;
         lastOnlinePickedItem = item;
+        if (item.external_id) {
+          modalExternalId = item.external_id;
+        }
         $("#fTitle").value = item.title;
         renderModalSearchStrip();
         if (item.platform_meta && !$("#fPlatform").value.trim()) {

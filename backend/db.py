@@ -22,7 +22,7 @@ def now_iso() -> str:
 
 
 def norm_title_key(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", title.lower())
+    return re.sub(r"[^\w]+", "", str(title or "").casefold(), flags=re.UNICODE).replace("_", "")
 
 
 def parse_flexible_date(raw: Any) -> str:
