@@ -1,7 +1,7 @@
 ![Static Badge](https://img.shields.io/badge/Kod-AI/Vibecoding-red?style=for-the-badge)
 # Medya Günlüğü
 
-Bu proje bir kişin tammen keyifine hizmet etmek için ai tarafından geliştirlmiş bir kişsiel araçtır profosyonel bir iddada bulunmaz.
+Bu proje bir kişin tamamen keyifine hizmet etmek için ai tarafından geliştirlmiş bir kişsiel araçtır profosyonel bir iddada bulunmaz.
 
 Oynadığın oyunları, izlediğin filmleri, dizileri, animeleri ve okuduğun mangaları, kitapları tek bir yerel masaüstü uygulamasında takip etmeni sağlayan; HowLongToBeat tarzı kişisel medya günlüğü, Yıl Sonu Tier List ve The Game Awards tarzı Yılın Ödülleri uygulaması.
 
