@@ -648,6 +648,7 @@ html[data-reduce-motion="1"] *::after {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+  padding: 5px;
 }
 
 .topbar-left {
